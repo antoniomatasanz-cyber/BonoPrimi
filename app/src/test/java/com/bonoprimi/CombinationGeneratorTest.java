@@ -77,4 +77,21 @@ public class CombinationGeneratorTest {
         assertEquals(0, LotteryStatistics.countMisses(2, numberCounts[1]));
         assertEquals(1, LotteryStatistics.countMisses(2, numberCounts[11]));
     }
+
+    @Test
+    public void classifiesNumbersByFrequencyAndReportsWhenHistoryIsEmpty() {
+        int[] frequencies = new int[50];
+        for (int number = 1; number <= 49; number++) {
+            frequencies[number] = number;
+        }
+
+        assertEquals(LotteryStatistics.FrequencyCategory.HOT,
+                LotteryStatistics.classifyNumber(49, frequencies));
+        assertEquals(LotteryStatistics.FrequencyCategory.COLD,
+                LotteryStatistics.classifyNumber(1, frequencies));
+        assertEquals(LotteryStatistics.FrequencyCategory.NORMAL,
+                LotteryStatistics.classifyNumber(20, frequencies));
+        assertEquals(LotteryStatistics.FrequencyCategory.NO_DATA,
+                LotteryStatistics.classifyNumber(20, new int[50]));
+    }
 }

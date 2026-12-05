@@ -52,6 +52,7 @@ public final class MainActivity extends Activity {
     private static final int ORANGE_BALL = Color.rgb(229, 150, 21);
     private static final int TEXT = Color.rgb(241, 245, 242);
     private static final int MUTED = Color.rgb(168, 186, 177);
+    private static final int ERROR = Color.rgb(255, 115, 115);
     private static final int BAR_BACKGROUND = Color.rgb(29, 59, 43);
     private final Random random = new SecureRandom();
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -253,8 +254,7 @@ public final class MainActivity extends Activity {
 
         Button updateHistory = button("Actualizar histórico", false);
         page.addView(updateHistory, topMargin(matchWrap(), 8));
-        TextView status = text(syncStatus, 12, syncStatus.startsWith("No se pudo")
-                ? Color.rgb(255, 115, 115) : MUTED, false);
+        TextView status = text(syncStatus, 12, syncStatusColor(), false);
         page.addView(status, topMargin(matchWrap(), 4));
         updateHistory.setOnClickListener(view -> syncHistory());
 
@@ -269,6 +269,11 @@ public final class MainActivity extends Activity {
         copyParams.setMargins(dp(6), dp(10), 0, 0);
         actions.addView(copy, copyParams);
         page.addView(actions);
+        page.addView(text(
+                "Caliente = top " + LotteryStatistics.HOT_NUMBER_LIMIT +
+                        "; frío = los " + LotteryStatistics.COLD_NUMBER_LIMIT +
+                        " menos frecuentes. Cada apuesta muestra apariciones y ausencias.",
+                10, MUTED, false), topMargin(matchWrap(), 6));
 
         LinearLayout combinations = new LinearLayout(this);
         combinations.setOrientation(LinearLayout.VERTICAL);
@@ -284,8 +289,8 @@ public final class MainActivity extends Activity {
         page.addView(sectionLabel("Resultados oficiales de " + selectedGame.displayName));
         Button updateHistory = button("Actualizar histórico", true);
         page.addView(updateHistory, topMargin(matchWrap(), 8));
-        page.addView(text(syncStatus, 12, syncStatus.startsWith("No se pudo")
-                ? Color.rgb(255, 115, 115) : MUTED, false), topMargin(matchWrap(), 4));
+        page.addView(text(syncStatus, 12, syncStatusColor(), false),
+                topMargin(matchWrap(), 4));
         updateHistory.setOnClickListener(view -> syncHistory());
 
         List<Draw> draws = database.getDraws(selectedGame, 50);
@@ -315,8 +320,7 @@ public final class MainActivity extends Activity {
 
         Button updateHistory = button("Actualizar histórico", false);
         page.addView(updateHistory, topMargin(matchWrap(), 8));
-        TextView status = text(syncStatus, 12, syncStatus.startsWith("No se pudo")
-                ? Color.rgb(255, 115, 115) : MUTED, false);
+        TextView status = text(syncStatus, 12, syncStatusColor(), false);
         page.addView(status, topMargin(matchWrap(), 4));
         updateHistory.setOnClickListener(view -> syncHistory());
 
@@ -344,7 +348,7 @@ public final class MainActivity extends Activity {
         hotPanel.addView(text("Top 12 números más frecuentes (" +
                 selectedGame.displayName + " - " + selectedMonths + "m)", 12, TEXT, true));
         int maxFrequency = Math.max(1, frequencies[hottest[0]]);
-        for (int i = 0; i < 12; i++) {
+        for (int i = 0; i < LotteryStatistics.HOT_NUMBER_LIMIT; i++) {
             int number = hottest[i];
             hotPanel.addView(statisticBar(
                     number, frequencies[number], maxFrequency, draws.size()));
@@ -373,7 +377,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout coldPanel = panel();
         coldPanel.addView(text("Números más fríos (menos salidos)", 12, TEXT, true));
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < LotteryStatistics.COLD_NUMBER_LIMIT; i++) {
             int number = coldest[i];
             coldPanel.addView(statisticBar(
                     number, frequencies[number], maxFrequency, draws.size()));
@@ -415,13 +419,17 @@ public final class MainActivity extends Activity {
             container.addView(emptyState("Tus combinaciones generadas se guardarán aquí."));
             return;
         }
+        List<Draw> draws = database.getDrawsSince(selectedGame, dateMonthsAgo(selectedMonths));
+        int[] frequencies = LotteryStatistics.countFrequencies(draws);
         SimpleDateFormat formatter = new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault());
         for (int i = 0; i < combinations.size(); i++) {
             SavedCombination combination = combinations.get(i);
             container.addView(combinationCard(
                     i + 1,
                     combination,
-                    formatter.format(new Date(combination.createdAt))));
+                    formatter.format(new Date(combination.createdAt)),
+                    frequencies,
+                    draws.size()));
         }
     }
 
@@ -502,28 +510,58 @@ public final class MainActivity extends Activity {
     }
 
     private void syncHistory() {
-        LotteryGame game = selectedGame;
-        syncStatus = "Sincronizando resultados de SELAE...";
+        syncStatus = "Actualizando sorteos celebrados de Bonoloto y La Primitiva...";
         showTab(activeTab);
         executor.execute(() -> {
-            try {
-                List<Draw> draws = lotteryApi.fetchHistoricalDraws(game);
-                database.saveDraws(draws);
-                runOnUiThread(() -> {
-                    if (!isFinishing()) {
-                        syncStatus = "Histórico actualizado: " + draws.size() + " sorteos.";
-                        showTab(activeTab);
+            List<String> results = new ArrayList<>();
+            int updatedGames = 0;
+            for (LotteryGame game : LotteryGame.values()) {
+                try {
+                    List<Draw> draws = lotteryApi.fetchHistoricalDraws(game);
+                    database.saveDraws(draws);
+                    results.add(game.displayName + ": " + draws.size() + " sorteos");
+                    updatedGames++;
+                } catch (IOException | JSONException | SQLiteException exception) {
+                    String message = exception.getMessage();
+                    if (message == null || message.isEmpty()) {
+                        message = exception.getClass().getSimpleName();
                     }
-                });
-            } catch (IOException | JSONException | SQLiteException exception) {
-                runOnUiThread(() -> {
-                    if (!isFinishing()) {
-                        syncStatus = "No se pudo actualizar: " + exception.getMessage();
-                        showTab(activeTab);
-                    }
-                });
+                    results.add(game.displayName + ": no se pudo actualizar (" + message + ")");
+                }
             }
+            String resultDetails = joinResults(results);
+            String resultStatus;
+            if (updatedGames == LotteryGame.values().length) {
+                resultStatus = "Histórico actualizado. " + resultDetails;
+            } else if (updatedGames == 0) {
+                resultStatus = "No se pudo actualizar el histórico. " + resultDetails;
+            } else {
+                resultStatus = "Actualización parcial; se conservan los resultados guardados. " +
+                        resultDetails;
+            }
+            runOnUiThread(() -> {
+                if (!isFinishing()) {
+                    syncStatus = resultStatus;
+                    showTab(activeTab);
+                }
+            });
         });
+    }
+
+    private String joinResults(List<String> results) {
+        StringBuilder joined = new StringBuilder();
+        for (String result : results) {
+            if (joined.length() > 0) {
+                joined.append("; ");
+            }
+            joined.append(result);
+        }
+        return joined.toString();
+    }
+
+    private int syncStatusColor() {
+        return syncStatus.startsWith("No se pudo") ||
+                syncStatus.startsWith("Actualización parcial") ? ERROR : MUTED;
     }
 
     private LinearLayout gameSelector() {
@@ -566,6 +604,15 @@ public final class MainActivity extends Activity {
     }
 
     private LinearLayout combinationCard(int index, SavedCombination combination, String timestamp) {
+        return combinationCard(index, combination, timestamp, null, 0);
+    }
+
+    private LinearLayout combinationCard(
+            int index,
+            SavedCombination combination,
+            String timestamp,
+            int[] frequencies,
+            int totalDraws) {
         LinearLayout card = panel();
         LinearLayout heading = new LinearLayout(this);
         heading.setGravity(Gravity.CENTER_VERTICAL);
@@ -577,13 +624,70 @@ public final class MainActivity extends Activity {
         LinearLayout balls = new LinearLayout(this);
         balls.setGravity(Gravity.CENTER_VERTICAL);
         for (int number : combination.numbers) {
-            balls.addView(numberBubble(String.format(Locale.US, "%02d", number), MAIN_BALL));
+            int color = frequencies == null
+                    ? MAIN_BALL
+                    : frequencyColor(LotteryStatistics.classifyNumber(number, frequencies));
+            balls.addView(numberBubble(String.format(Locale.US, "%02d", number), color));
         }
         balls.addView(numberBubble("C" + combination.complementary, BLUE_BALL));
         balls.addView(numberBubble("R" + combination.reintegro, ORANGE_BALL));
         card.addView(balls, topMargin(matchWrap(), 8));
+        if (frequencies != null) {
+            addFrequencyDetails(card, combination.numbers, frequencies, totalDraws);
+        }
         card.setLayoutParams(topMargin(matchWrap(), 8));
         return card;
+    }
+
+    private void addFrequencyDetails(
+            LinearLayout card, int[] numbers, int[] frequencies, int totalDraws) {
+        card.addView(text(
+                "Frecuencia de " + selectedMonths + " meses (" + totalDraws + " sorteos):",
+                10, MUTED, true), topMargin(matchWrap(), 8));
+        for (int number : numbers) {
+            LotteryStatistics.FrequencyCategory category =
+                    LotteryStatistics.classifyNumber(number, frequencies);
+            String detail;
+            if (category == LotteryStatistics.FrequencyCategory.NO_DATA) {
+                detail = String.format(Locale.US, "%02d · Sin histórico disponible", number);
+            } else {
+                int appearances = frequencies[number];
+                int misses = LotteryStatistics.countMisses(totalDraws, appearances);
+                detail = String.format(
+                        Locale.getDefault(),
+                        "%02d · %s: salió %d veces; no salió en %d/%d sorteos",
+                        number,
+                        frequencyCategoryLabel(category),
+                        appearances,
+                        misses,
+                        totalDraws);
+            }
+            card.addView(text(detail, 10, frequencyColor(category), false),
+                    topMargin(matchWrap(), 2));
+        }
+    }
+
+    private String frequencyCategoryLabel(LotteryStatistics.FrequencyCategory category) {
+        if (category == LotteryStatistics.FrequencyCategory.HOT) {
+            return "Caliente";
+        }
+        if (category == LotteryStatistics.FrequencyCategory.COLD) {
+            return "Frío";
+        }
+        if (category == LotteryStatistics.FrequencyCategory.NO_DATA) {
+            return "Sin datos";
+        }
+        return "Intermedio";
+    }
+
+    private int frequencyColor(LotteryStatistics.FrequencyCategory category) {
+        if (category == LotteryStatistics.FrequencyCategory.COLD) {
+            return Color.rgb(107, 151, 185);
+        }
+        if (category == LotteryStatistics.FrequencyCategory.HOT) {
+            return GREEN;
+        }
+        return category == LotteryStatistics.FrequencyCategory.NO_DATA ? MUTED : MAIN_BALL;
     }
 
     private View drawCard(Draw draw) {
