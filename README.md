@@ -1,6 +1,6 @@
 # PrimiSimple Pro (BonoPrimi)
 
-Aplicación Android para Bonoloto y La Primitiva. Permite generar y copiar apuestas equilibradas, calientes, frías o aleatorias; incluir complementario y reintegro; guardar y borrar combinaciones localmente; consultar resultados en una pestaña independiente; y ver estadísticas de los últimos 3 o 6 meses, con apariciones y sorteos en los que cada número no salió. Al generar apuestas, también indica para cada número si es caliente (top 12), frío (los 6 menos frecuentes) o intermedio, con su frecuencia y ausencias.
+Aplicación Android para Bonoloto y La Primitiva. Permite generar y copiar apuestas equilibradas, calientes, frías o aleatorias; incluir complementario y reintegro; guardar y borrar combinaciones localmente; consultar resultados en una pestaña independiente; y ver estadísticas por total histórico, año anterior y año en curso, con apariciones, ausencias totales y ausencias consecutivas desde la última aparición. Al generar apuestas, también indica para cada número si es caliente (top 12), frío (los 6 menos frecuentes) o intermedio, con su frecuencia y ausencias.
 
 ## Compilar
 

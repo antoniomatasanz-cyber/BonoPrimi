@@ -66,6 +66,7 @@ public final class MainActivity extends Activity {
     private LotteryGame selectedGame = LotteryGame.PRIMITIVA;
     private GenerationStrategy selectedStrategy = GenerationStrategy.BALANCED;
     private int selectedMonths = 6;
+    private int selectedStatisticsPeriod = 2;
     private int selectedBetCount = 4;
     private int activeTab;
     private String syncStatus = "Histórico pendiente de sincronizar.";
@@ -309,12 +310,15 @@ public final class MainActivity extends Activity {
 
     private View renderStatistics() {
         LinearLayout page = page();
-        page.addView(sectionLabel("Periodo del histórico:"));
+        page.addView(sectionLabel("Periodo (criterio oficial):"));
+        Calendar calendar = Calendar.getInstance();
+        int currentYear = calendar.get(Calendar.YEAR);
         page.addView(choiceRow(
-                new String[]{"3 Meses", "6 Meses"},
-                selectedMonths == 3 ? 0 : 1,
+                new String[]{"Total", Integer.toString(currentYear - 1),
+                        Integer.toString(currentYear)},
+                selectedStatisticsPeriod,
                 index -> {
-                    selectedMonths = index == 0 ? 3 : 6;
+                    selectedStatisticsPeriod = index;
                     showTab(2);
                 }));
 
@@ -324,7 +328,7 @@ public final class MainActivity extends Activity {
         page.addView(status, topMargin(matchWrap(), 4));
         updateHistory.setOnClickListener(view -> syncHistory());
 
-        List<Draw> draws = database.getDrawsSince(selectedGame, dateMonthsAgo(selectedMonths));
+        List<Draw> draws = getStatisticsDraws();
         if (draws.isEmpty()) {
             page.addView(emptyState(
                     "No hay resultados guardados en este periodo. Actualiza el histórico para ver las estadísticas."));
@@ -332,6 +336,8 @@ public final class MainActivity extends Activity {
         }
 
         int[] frequencies = LotteryStatistics.countFrequencies(draws);
+        int[] currentAbsences = LotteryStatistics.countCurrentAbsences(
+                database.getDraws(selectedGame, 0));
         Integer[] numbers = orderedNumbers();
         Integer[] hottest = numbers.clone();
         Integer[] coldest = numbers.clone();
@@ -342,16 +348,19 @@ public final class MainActivity extends Activity {
                 .<Integer>comparingInt(number -> frequencies[number])
                 .thenComparingInt(number -> number));
 
-        page.addView(text("Basado en " + draws.size() + " sorteos de este periodo.",
+        page.addView(text("Basado en " + draws.size() + " sorteos: " +
+                        statisticsPeriodDescription(currentYear) + ".",
                 11, MUTED, false), topMargin(matchWrap(), 6));
         LinearLayout hotPanel = panel();
         hotPanel.addView(text("Top 12 números más frecuentes (" +
-                selectedGame.displayName + " - " + selectedMonths + "m)", 12, TEXT, true));
+                selectedGame.displayName + " - " +
+                statisticsPeriodDescription(currentYear) + ")", 12, TEXT, true));
         int maxFrequency = Math.max(1, frequencies[hottest[0]]);
         for (int i = 0; i < LotteryStatistics.HOT_NUMBER_LIMIT; i++) {
             int number = hottest[i];
             hotPanel.addView(statisticBar(
-                    number, frequencies[number], maxFrequency, draws.size()));
+                    number, frequencies[number], maxFrequency, draws.size(),
+                    currentAbsences[number]));
         }
         page.addView(hotPanel, topMargin(matchWrap(), 10));
 
@@ -380,12 +389,37 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < LotteryStatistics.COLD_NUMBER_LIMIT; i++) {
             int number = coldest[i];
             coldPanel.addView(statisticBar(
-                    number, frequencies[number], maxFrequency, draws.size()));
+                    number, frequencies[number], maxFrequency, draws.size(),
+                    currentAbsences[number]));
         }
         page.addView(coldPanel, topMargin(matchWrap(), 10));
-        page.addView(text("Las frecuencias describen sorteos pasados; no predicen resultados futuros.",
+        page.addView(text("La ausencia actual cuenta sorteos consecutivos desde la última aparición. " +
+                        "Las frecuencias describen el pasado y no predicen resultados futuros.",
                 12, MUTED, false), topMargin(matchWrap(), 12));
         return scroll(page);
+    }
+
+    private List<Draw> getStatisticsDraws() {
+        if (selectedStatisticsPeriod == 0) {
+            return database.getDraws(selectedGame, 0);
+        }
+        int currentYear = Calendar.getInstance().get(Calendar.YEAR);
+        int year = selectedStatisticsPeriod == 1 ? currentYear - 1 : currentYear;
+        String firstDate = String.format(Locale.US, "%04d-01-01", year);
+        String lastDate = selectedStatisticsPeriod == 1
+                ? String.format(Locale.US, "%04d-12-31", year)
+                : new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+        return database.getDrawsBetween(selectedGame, firstDate, lastDate);
+    }
+
+    private String statisticsPeriodDescription(int currentYear) {
+        if (selectedStatisticsPeriod == 0) {
+            return "total histórico";
+        }
+        if (selectedStatisticsPeriod == 1) {
+            return "año anterior (" + (currentYear - 1) + ")";
+        }
+        return "año en curso (" + currentYear + ")";
     }
 
     private View renderSaved() {
@@ -421,6 +455,8 @@ public final class MainActivity extends Activity {
         }
         List<Draw> draws = database.getDrawsSince(selectedGame, dateMonthsAgo(selectedMonths));
         int[] frequencies = LotteryStatistics.countFrequencies(draws);
+        int[] currentAbsences = LotteryStatistics.countCurrentAbsences(
+                database.getDraws(selectedGame, 0));
         SimpleDateFormat formatter = new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault());
         for (int i = 0; i < combinations.size(); i++) {
             SavedCombination combination = combinations.get(i);
@@ -429,7 +465,8 @@ public final class MainActivity extends Activity {
                     combination,
                     formatter.format(new Date(combination.createdAt)),
                     frequencies,
-                    draws.size()));
+                    draws.size(),
+                    currentAbsences));
         }
     }
 
@@ -604,7 +641,7 @@ public final class MainActivity extends Activity {
     }
 
     private LinearLayout combinationCard(int index, SavedCombination combination, String timestamp) {
-        return combinationCard(index, combination, timestamp, null, 0);
+        return combinationCard(index, combination, timestamp, null, 0, null);
     }
 
     private LinearLayout combinationCard(
@@ -612,7 +649,8 @@ public final class MainActivity extends Activity {
             SavedCombination combination,
             String timestamp,
             int[] frequencies,
-            int totalDraws) {
+            int totalDraws,
+            int[] currentAbsences) {
         LinearLayout card = panel();
         LinearLayout heading = new LinearLayout(this);
         heading.setGravity(Gravity.CENTER_VERTICAL);
@@ -633,14 +671,19 @@ public final class MainActivity extends Activity {
         balls.addView(numberBubble("R" + combination.reintegro, ORANGE_BALL));
         card.addView(balls, topMargin(matchWrap(), 8));
         if (frequencies != null) {
-            addFrequencyDetails(card, combination.numbers, frequencies, totalDraws);
+            addFrequencyDetails(
+                    card, combination.numbers, frequencies, totalDraws, currentAbsences);
         }
         card.setLayoutParams(topMargin(matchWrap(), 8));
         return card;
     }
 
     private void addFrequencyDetails(
-            LinearLayout card, int[] numbers, int[] frequencies, int totalDraws) {
+            LinearLayout card,
+            int[] numbers,
+            int[] frequencies,
+            int totalDraws,
+            int[] currentAbsences) {
         card.addView(text(
                 "Frecuencia de " + selectedMonths + " meses (" + totalDraws + " sorteos):",
                 10, MUTED, true), topMargin(matchWrap(), 8));
@@ -655,12 +698,14 @@ public final class MainActivity extends Activity {
                 int misses = LotteryStatistics.countMisses(totalDraws, appearances);
                 detail = String.format(
                         Locale.getDefault(),
-                        "%02d · %s: salió %d veces; no salió en %d/%d sorteos",
+                        "%02d · %s: salió %d veces; no salió en %d/%d sorteos; " +
+                                "ausencia actual: %d",
                         number,
                         frequencyCategoryLabel(category),
                         appearances,
                         misses,
-                        totalDraws);
+                        totalDraws,
+                        currentAbsences[number]);
             }
             card.addView(text(detail, 10, frequencyColor(category), false),
                     topMargin(matchWrap(), 2));
@@ -708,7 +753,8 @@ public final class MainActivity extends Activity {
         return topMargin(card, 8);
     }
 
-    private View statisticBar(int number, int frequency, int maxFrequency, int totalDraws) {
+    private View statisticBar(
+            int number, int frequency, int maxFrequency, int totalDraws, int currentAbsence) {
         LinearLayout item = new LinearLayout(this);
         item.setOrientation(LinearLayout.VERTICAL);
         LinearLayout row = new LinearLayout(this);
@@ -730,6 +776,9 @@ public final class MainActivity extends Activity {
         int misses = LotteryStatistics.countMisses(totalDraws, frequency);
         item.addView(text(
                 frequency + " apariciones; no salió en " + misses + " de " + totalDraws + " sorteos",
+                9, MUTED, false), topMargin(matchWrap(), 1));
+        item.addView(text(
+                "Ausencia actual: " + currentAbsence + " sorteos consecutivos",
                 9, MUTED, false), topMargin(matchWrap(), 1));
         return topMargin(item, 3);
     }

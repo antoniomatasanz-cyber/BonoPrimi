@@ -62,26 +62,38 @@ public final class DatabaseHelper extends SQLiteOpenHelper {
     }
 
     public List<Draw> getDraws(LotteryGame game, int limit) {
-        return getDraws(game, null, limit);
+        return getDraws(game, null, null, limit);
     }
 
     public List<Draw> getDrawsSince(LotteryGame game, String firstDate) {
-        return getDraws(game, firstDate, 0);
+        return getDraws(game, firstDate, null, 0);
     }
 
-    private List<Draw> getDraws(LotteryGame game, String firstDate, int limit) {
+    public List<Draw> getDrawsBetween(LotteryGame game, String firstDate, String lastDate) {
+        return getDraws(game, firstDate, lastDate, 0);
+    }
+
+    private List<Draw> getDraws(
+            LotteryGame game, String firstDate, String lastDate, int limit) {
         List<Draw> result = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
-        String selection = firstDate == null ? "game = ?" : "game = ? AND draw_date >= ?";
-        String[] selectionArgs = firstDate == null
-                ? new String[]{game.name()}
-                : new String[]{game.name(), firstDate};
+        String selection = "game = ?";
+        List<String> selectionArgs = new ArrayList<>();
+        selectionArgs.add(game.name());
+        if (firstDate != null) {
+            selection += " AND draw_date >= ?";
+            selectionArgs.add(firstDate);
+        }
+        if (lastDate != null) {
+            selection += " AND draw_date <= ?";
+            selectionArgs.add(lastDate);
+        }
         String limitValue = limit > 0 ? Integer.toString(limit) : null;
         try (Cursor cursor = db.query(
                 "draws",
                 new String[]{"draw_date", "numbers", "complementary", "reintegro"},
                 selection,
-                selectionArgs,
+                selectionArgs.toArray(new String[0]),
                 null,
                 null,
                 "draw_date DESC",

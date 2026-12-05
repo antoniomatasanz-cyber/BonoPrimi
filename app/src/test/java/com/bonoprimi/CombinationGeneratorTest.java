@@ -94,4 +94,21 @@ public class CombinationGeneratorTest {
         assertEquals(LotteryStatistics.FrequencyCategory.NO_DATA,
                 LotteryStatistics.classifyNumber(20, new int[50]));
     }
+
+    @Test
+    public void countsCurrentAbsencesFromLatestDraw() {
+        List<Draw> draws = new ArrayList<>();
+        draws.add(new Draw(LotteryGame.BONOLOTO, "2026-01-02",
+                new int[]{1, 2, 3, 4, 5, 6}, -1, 0));
+        draws.add(new Draw(LotteryGame.BONOLOTO, "2026-01-03",
+                new int[]{2, 3, 4, 5, 6, 7}, -1, 0));
+        draws.add(new Draw(LotteryGame.BONOLOTO, "2026-01-01",
+                new int[]{1, 2, 3, 4, 5, 6}, -1, 0));
+
+        int[] absences = LotteryStatistics.countCurrentAbsences(draws);
+
+        assertEquals(1, absences[1]);
+        assertEquals(0, absences[2]);
+        assertEquals(3, absences[49]);
+    }
 }
