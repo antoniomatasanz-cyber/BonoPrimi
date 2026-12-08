@@ -11,7 +11,7 @@ import java.util.List;
 
 public final class DatabaseHelper extends SQLiteOpenHelper {
     private static final String DATABASE_NAME = "bonoprimi.db";
-    private static final int DATABASE_VERSION = 2;
+    private static final int DATABASE_VERSION = 3;
 
     public DatabaseHelper(Context context) {
         super(context, DATABASE_NAME, null, DATABASE_VERSION);
@@ -33,6 +33,7 @@ public final class DatabaseHelper extends SQLiteOpenHelper {
                 "numbers TEXT NOT NULL, " +
                 "complementary INTEGER NOT NULL DEFAULT -1, " +
                 "reintegro INTEGER NOT NULL)");
+        createHistorySourceTable(db);
     }
 
     @Override
@@ -40,9 +41,20 @@ public final class DatabaseHelper extends SQLiteOpenHelper {
         if (oldVersion < 2) {
             db.execSQL("ALTER TABLE combinations ADD COLUMN complementary INTEGER NOT NULL DEFAULT -1");
         }
+        if (oldVersion < 3) {
+            createHistorySourceTable(db);
+        }
     }
 
     public void saveDraws(List<Draw> draws) {
+        persistDraws(draws, SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    public void saveRecentDraws(List<Draw> draws) {
+        persistDraws(draws, SQLiteDatabase.CONFLICT_IGNORE);
+    }
+
+    private void persistDraws(List<Draw> draws, int conflictAlgorithm) {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
@@ -53,7 +65,7 @@ public final class DatabaseHelper extends SQLiteOpenHelper {
                 values.put("numbers", encode(draw.numbers));
                 values.put("complementary", draw.complementary);
                 values.put("reintegro", draw.reintegro);
-                db.insertWithOnConflict("draws", null, values, SQLiteDatabase.CONFLICT_REPLACE);
+                db.insertWithOnConflict("draws", null, values, conflictAlgorithm);
             }
             db.setTransactionSuccessful();
         } finally {
@@ -126,6 +138,46 @@ public final class DatabaseHelper extends SQLiteOpenHelper {
                 "combinations", "id = ?", new String[]{Long.toString(id)});
     }
 
+    public void saveHistorySourceInfo(LotteryGame game, HistorySourceInfo info) {
+        ContentValues values = new ContentValues();
+        values.put("game", game.name());
+        values.put("source", info.source);
+        values.put("recent_draw_count", info.recentDrawCount);
+        if (info.recentStatistics == null) {
+            values.put("statistics_draw_count", 0);
+            values.put("number_frequencies", "");
+        } else {
+            values.put("statistics_draw_count", info.recentStatistics.drawCount);
+            values.put("number_frequencies", encode(info.recentStatistics.numberFrequencies));
+        }
+        getWritableDatabase().insertWithOnConflict(
+                "history_source_info", null, values, SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    public HistorySourceInfo getHistorySourceInfo(LotteryGame game) {
+        try (Cursor cursor = getReadableDatabase().query(
+                "history_source_info",
+                new String[]{"source", "recent_draw_count",
+                        "statistics_draw_count", "number_frequencies"},
+                "game = ?",
+                new String[]{game.name()},
+                null,
+                null,
+                null,
+                "1")) {
+            if (!cursor.moveToFirst()) {
+                return null;
+            }
+            int statisticsDrawCount = cursor.getInt(2);
+            RecentLotteryStatistics statistics = statisticsDrawCount > 0
+                    ? new RecentLotteryStatistics(
+                            statisticsDrawCount, decode(cursor.getString(3)))
+                    : null;
+            return new HistorySourceInfo(
+                    cursor.getString(0), cursor.getInt(1), statistics);
+        }
+    }
+
     public List<SavedCombination> getSavedCombinations(LotteryGame game, int limit) {
         List<SavedCombination> result = new ArrayList<>();
         String limitValue = limit > 0 ? Integer.toString(limit) : null;
@@ -160,6 +212,15 @@ public final class DatabaseHelper extends SQLiteOpenHelper {
             builder.append(numbers[i]);
         }
         return builder.toString();
+    }
+
+    private static void createHistorySourceTable(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE history_source_info (" +
+                "game TEXT PRIMARY KEY, " +
+                "source TEXT NOT NULL, " +
+                "recent_draw_count INTEGER NOT NULL, " +
+                "statistics_draw_count INTEGER NOT NULL, " +
+                "number_frequencies TEXT NOT NULL)");
     }
 
     private static int[] decode(String value) {

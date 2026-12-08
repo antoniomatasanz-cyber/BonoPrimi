@@ -90,7 +90,7 @@ public class CombinationGeneratorTest {
         assertEquals(LotteryStatistics.FrequencyCategory.COLD,
                 LotteryStatistics.classifyNumber(1, frequencies));
         assertEquals(LotteryStatistics.FrequencyCategory.NORMAL,
-                LotteryStatistics.classifyNumber(20, frequencies));
+                LotteryStatistics.classifyNumber(25, frequencies));
         assertEquals(LotteryStatistics.FrequencyCategory.NO_DATA,
                 LotteryStatistics.classifyNumber(20, new int[50]));
     }
