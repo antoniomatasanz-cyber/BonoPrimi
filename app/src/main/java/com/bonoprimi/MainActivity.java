@@ -253,13 +253,58 @@ public final class MainActivity extends Activity {
     }
 
     private void showWelcomeThenMain() {
-        new AlertDialog.Builder(this)
-                .setTitle("Bienvenido a PrimiSimple Pro")
-                .setMessage("Consulta sorteos recientes en el Histórico, explora estadísticas " +
-                        "y genera o guarda tus combinaciones de Bonoloto y La Primitiva.")
-                .setPositiveButton("Empezar", (dialog, which) -> showMainScreen())
-                .setOnCancelListener(dialog -> showMainScreen())
-                .show();
+        LinearLayout welcome = new LinearLayout(this);
+        welcome.setOrientation(LinearLayout.VERTICAL);
+        welcome.setGravity(Gravity.CENTER_HORIZONTAL);
+        welcome.setPadding(dp(24), dp(28), dp(24), dp(24));
+        welcome.setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.rgb(4, 22, 17), Color.rgb(10, 48, 32)}));
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER_VERTICAL);
+        content.addView(text("BONOLOTO  ·  LA PRIMITIVA", 12, GREEN, true));
+        TextView title = text("Todo sobre\ntus sorteos", 34, TEXT, true);
+        content.addView(title, topMargin(matchWrap(), 12));
+        TextView intro = text("Una forma sencilla de consultar resultados y organizar tus combinaciones.",
+                16, MUTED, false);
+        intro.setLineSpacing(dp(4), 1f);
+        content.addView(intro, topMargin(matchWrap(), 10));
+
+        content.addView(welcomeFeature("01", "Histórico", "Revisa los últimos sorteos y abre la web oficial de SELAE."),
+                topMargin(matchWrap(), 28));
+        content.addView(welcomeFeature("02", "Estadísticas", "Explora frecuencias y ausencias de los números."),
+                topMargin(matchWrap(), 10));
+        content.addView(welcomeFeature("03", "Tus combinaciones", "Genera, guarda y consulta tus apuestas."),
+                topMargin(matchWrap(), 10));
+        welcome.addView(content, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+
+        Button start = button("Entrar a la app", true);
+        welcome.addView(start, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
+        start.setOnClickListener(view -> showMainScreen());
+        setContentView(welcome);
+    }
+
+    private View welcomeFeature(String number, String title, String detail) {
+        LinearLayout card = panel();
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        TextView badge = text(number, 14, GREEN, true);
+        badge.setGravity(Gravity.CENTER);
+        card.addView(badge, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        LinearLayout copy = new LinearLayout(this);
+        copy.setOrientation(LinearLayout.VERTICAL);
+        copy.setPadding(dp(10), 0, 0, 0);
+        copy.addView(text(title, 15, TEXT, true));
+        TextView body = text(detail, 12, MUTED, false);
+        body.setLineSpacing(dp(2), 1f);
+        copy.addView(body, topMargin(matchWrap(), 3));
+        card.addView(copy, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        return card;
     }
 
     private void showTab(int tab) {
