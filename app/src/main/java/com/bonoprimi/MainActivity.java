@@ -250,6 +250,7 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(root);
         showTab(activeTab);
+        syncHistory();
     }
 
     private void showWelcomeThenMain() {
