@@ -51,7 +51,9 @@ public final class DatabaseHelper extends SQLiteOpenHelper {
     }
 
     public void saveRecentDraws(List<Draw> draws) {
-        persistDraws(draws, SQLiteDatabase.CONFLICT_IGNORE);
+        // A recent result is an authoritative correction for the same draw date.
+        // IGNORE left stale or incomplete rows in the local history indefinitely.
+        persistDraws(draws, SQLiteDatabase.CONFLICT_REPLACE);
     }
 
     private void persistDraws(List<Draw> draws, int conflictAlgorithm) {

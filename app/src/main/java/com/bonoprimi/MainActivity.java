@@ -5,6 +5,8 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
 import android.database.sqlite.SQLiteException;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -352,6 +354,13 @@ public final class MainActivity extends Activity {
         page.addView(updateHistory, topMargin(matchWrap(), 8));
         page.addView(text(syncStatus, 12, syncStatusColor(), false),
                 topMargin(matchWrap(), 4));
+        TextView officialLink = text("Loterías y Apuestas del Estado ↗", 13, GREEN, true);
+        officialLink.setPaintFlags(officialLink.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+        officialLink.setClickable(true);
+        officialLink.setOnClickListener(view -> startActivity(new Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("https://www.loteriasyapuestas.es/"))));
+        page.addView(officialLink, topMargin(matchWrap(), 6));
         addHistorySourceNote(page);
         updateHistory.setOnClickListener(view -> syncHistory());
 
