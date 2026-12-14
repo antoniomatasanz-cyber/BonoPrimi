@@ -172,9 +172,9 @@ public final class MainActivity extends Activity {
                         return;
                     }
                     pinManager.setPin(pin);
-                    showMainScreen();
+                    showWelcomeThenMain();
                 } else if (pinManager.verify(pin)) {
-                    showMainScreen();
+                    showWelcomeThenMain();
                 } else {
                     message.setText("PIN incorrecto.");
                 }
@@ -250,6 +250,16 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(root);
         showTab(activeTab);
+    }
+
+    private void showWelcomeThenMain() {
+        new AlertDialog.Builder(this)
+                .setTitle("Bienvenido a PrimiSimple Pro")
+                .setMessage("Consulta sorteos recientes en el Histórico, explora estadísticas " +
+                        "y genera o guarda tus combinaciones de Bonoloto y La Primitiva.")
+                .setPositiveButton("Empezar", (dialog, which) -> showMainScreen())
+                .setOnCancelListener(dialog -> showMainScreen())
+                .show();
     }
 
     private void showTab(int tab) {
