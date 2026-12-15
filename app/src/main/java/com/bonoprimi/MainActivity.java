@@ -58,6 +58,8 @@ public final class MainActivity extends Activity {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final List<Button> tabButtons = new ArrayList<>();
     private final List<SavedCombination> currentCombinations = new ArrayList<>();
+    private final List<Integer> ticketNumbers = new ArrayList<>();
+    private int focusedTicketNumber;
     private DatabaseHelper database;
     private PinManager pinManager;
     private LotteryApi lotteryApi;
@@ -351,6 +353,9 @@ public final class MainActivity extends Activity {
                     showTab(0);
                 }));
 
+        page.addView(sectionLabel("Tu boleto · elige 6 números"), topMargin(matchWrap(), 10));
+        page.addView(renderTicketPicker());
+
         page.addView(sectionLabel("Estrategia"));
         String[] strategies = new String[GenerationStrategy.values().length];
         for (int i = 0; i < strategies.length; i++) {
@@ -402,6 +407,49 @@ public final class MainActivity extends Activity {
         return scroll(page);
     }
 
+    private View renderTicketPicker() {
+        LinearLayout ticket = panel();
+        ticket.addView(text(ticketNumbers.size() + " de 6 números seleccionados", 12, TEXT, true));
+        LinearLayout picked = new LinearLayout(this);
+        picked.setGravity(Gravity.CENTER);
+        for (int i = 0; i < 6; i++) {
+            TextView slot = numberBubble(i < ticketNumbers.size()
+                    ? String.format(Locale.US, "%02d", ticketNumbers.get(i)) : "·", GREEN);
+            picked.addView(slot);
+        }
+        ticket.addView(picked, topMargin(matchWrap(), 8));
+
+        for (int row = 0; row < 7; row++) {
+            LinearLayout numberRow = new LinearLayout(this);
+            numberRow.setGravity(Gravity.CENTER);
+            for (int col = 1; col <= 7; col++) {
+                int number = row * 7 + col;
+                Button ball = button(String.format(Locale.US, "%02d", number), ticketNumbers.contains(number));
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(40), 1f);
+                params.setMargins(dp(2), dp(2), dp(2), dp(2));
+                numberRow.addView(ball, params);
+                ball.setOnClickListener(view -> {
+                    focusedTicketNumber = number;
+                    if (ticketNumbers.contains(number)) ticketNumbers.remove(Integer.valueOf(number));
+                    else if (ticketNumbers.size() < 6) ticketNumbers.add(number);
+                    showTab(0);
+                });
+            }
+            ticket.addView(numberRow);
+        }
+        if (focusedTicketNumber > 0) {
+            List<Draw> draws = database.getDrawsSince(selectedGame, dateMonthsAgo(selectedMonths));
+            int[] frequencies = LotteryStatistics.countFrequencies(draws);
+            int[] absences = LotteryStatistics.countCurrentAbsences(database.getDraws(selectedGame, 0));
+            int n = focusedTicketNumber;
+            ticket.addView(text(String.format(Locale.getDefault(),
+                    "Número %02d · %d apariciones en %d sorteos · ausencia actual: %d sorteos",
+                    n, frequencies[n], draws.size(), absences[n]), 12, GREEN, true),
+                    topMargin(matchWrap(), 8));
+        }
+        return ticket;
+    }
+
     private View renderHistory() {
         LinearLayout page = page();
         addGameSelector(page, 1);
@@ -425,13 +473,15 @@ public final class MainActivity extends Activity {
             page.addView(emptyState(
                     "Todavía no hay resultados guardados. Actualiza el histórico para descargarlos."));
         } else {
+            int[] frequencies = LotteryStatistics.countFrequencies(
+                    database.getDraws(selectedGame, 0));
             page.addView(text(
                     "Mostrando " + draws.size() + " resultados recientes de " +
                             selectedGame.displayName + " (máximo 50).",
                     12, MUTED, false),
                     topMargin(matchWrap(), 8));
             for (Draw draw : draws) {
-                page.addView(drawCard(draw));
+                page.addView(drawCard(draw, frequencies));
             }
         }
         return scroll(page);
@@ -886,9 +936,7 @@ public final class MainActivity extends Activity {
         return category == LotteryStatistics.FrequencyCategory.NO_DATA ? MUTED : MAIN_BALL;
     }
 
-    private View drawCard(Draw draw) {
-        List<Draw> allDraws = database.getDraws(selectedGame, 0);
-        int[] frequencies = LotteryStatistics.countFrequencies(allDraws);
+    private View drawCard(Draw draw, int[] frequencies) {
         LinearLayout card = panel();
         card.addView(text(formatDate(draw.date), 12, TEXT, true));
         LinearLayout balls = new LinearLayout(this);
