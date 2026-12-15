@@ -5,8 +5,8 @@ import java.util.Arrays;
 import java.util.ArrayList;
 
 public final class LotteryStatistics {
-    public static final int HOT_NUMBER_LIMIT = 20;
-    public static final int COLD_NUMBER_LIMIT = 20;
+    public static final int HOT_NUMBER_LIMIT = 12;
+    public static final int COLD_NUMBER_LIMIT = 6;
 
     public enum FrequencyCategory {
         HOT,
@@ -85,12 +85,10 @@ public final class LotteryStatistics {
         for (int candidate = 1; candidate <= 49; candidate++) {
             int candidateFrequency = frequencies[candidate];
             hasDraws |= candidateFrequency > 0;
-            if (candidateFrequency > frequency ||
-                    (candidateFrequency == frequency && candidate < number)) {
+            if (candidateFrequency > frequency) {
                 hotRank++;
             }
-            if (candidateFrequency < frequency ||
-                    (candidateFrequency == frequency && candidate < number)) {
+            if (candidateFrequency < frequency) {
                 coldRank++;
             }
         }

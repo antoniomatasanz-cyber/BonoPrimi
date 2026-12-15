@@ -614,7 +614,7 @@ public final class MainActivity extends Activity {
 
         int hotLimit = Math.min(LotteryStatistics.HOT_NUMBER_LIMIT, hottest.length);
         LinearLayout hotPanel = panel();
-        hotPanel.addView(text("Top 20 números más frecuentes (" +
+        hotPanel.addView(text("Top " + LotteryStatistics.HOT_NUMBER_LIMIT + " números más frecuentes (" +
                 statisticsPeriodDescription() + ")", 12, TEXT, true));
         addStatisticsColumns(hotPanel, hottest, hotLimit, frequencies, currentAbsences,
                 Color.rgb(220, 50, 50));
@@ -622,7 +622,7 @@ public final class MainActivity extends Activity {
 
         int coldLimit = Math.min(LotteryStatistics.COLD_NUMBER_LIMIT, coldest.length);
         LinearLayout coldPanel = panel();
-        coldPanel.addView(text("Top 20 números más fríos (" +
+        coldPanel.addView(text("Top " + LotteryStatistics.COLD_NUMBER_LIMIT + " números más fríos (" +
                 statisticsPeriodDescription() + ")", 12, TEXT, true));
         addStatisticsColumns(coldPanel, coldest, coldLimit, frequencies, currentAbsences,
                 Color.rgb(48, 101, 207));
