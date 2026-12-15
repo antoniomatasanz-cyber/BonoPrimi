@@ -311,6 +311,14 @@ public final class MainActivity extends Activity {
     }
 
     private void showTab(int tab) {
+        boolean refreshingCurrentTab = activeTab == tab;
+        int previousScrollY = 0;
+        if (refreshingCurrentTab && content != null && content.getChildCount() > 0) {
+            View currentPage = content.getChildAt(0);
+            if (currentPage instanceof ScrollView) {
+                previousScrollY = currentPage.getScrollY();
+            }
+        }
         activeTab = tab;
         if (content == null) {
             return;
@@ -331,6 +339,14 @@ public final class MainActivity extends Activity {
             content.addView(renderStatistics());
         } else {
             content.addView(renderSaved());
+        }
+        if (refreshingCurrentTab && previousScrollY > 0) {
+            final int scrollY = previousScrollY;
+            content.post(() -> {
+                if (content.getChildCount() > 0 && content.getChildAt(0) instanceof ScrollView) {
+                    content.getChildAt(0).scrollTo(0, scrollY);
+                }
+            });
         }
     }
 
