@@ -481,7 +481,10 @@ public final class MainActivity extends Activity {
                 int number = row * 7 + col;
                 Button ball = button(String.format(Locale.US, "%02d", number), ticketNumbers.contains(number));
                 int ballColor = ticketNumberColor(number, ticketFrequencies);
-                ball.setBackground(rounded(ballColor, ballColor, dp(9)));
+                boolean isSelected = ticketNumbers.contains(number);
+                int strokeColor = isSelected ? Color.WHITE : ballColor;
+                int strokeWidth = isSelected ? 3 : 1;
+                ball.setBackground(rounded(ballColor, strokeColor, dp(9), strokeWidth));
                 ball.setTextColor(Color.WHITE);
                 LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(40), 1f);
                 params.setMargins(dp(2), dp(2), dp(2), dp(2));
@@ -1212,11 +1215,15 @@ public final class MainActivity extends Activity {
     }
 
     private GradientDrawable rounded(int fillColor, int strokeColor, int radius) {
+        return rounded(fillColor, strokeColor, radius, 1);
+    }
+
+    private GradientDrawable rounded(int fillColor, int strokeColor, int radius, int strokeWidth) {
         GradientDrawable drawable = new GradientDrawable();
         drawable.setColor(fillColor);
         drawable.setCornerRadius(radius);
         if (strokeColor != fillColor) {
-            drawable.setStroke(dp(1), strokeColor);
+            drawable.setStroke(dp(strokeWidth), strokeColor);
         }
         return drawable;
     }
