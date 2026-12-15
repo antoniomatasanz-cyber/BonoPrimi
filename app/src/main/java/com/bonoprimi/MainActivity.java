@@ -442,38 +442,6 @@ public final class MainActivity extends Activity {
         }
         ticket.addView(picked, topMargin(matchWrap(), 8));
 
-        LinearLayout ticketActions = new LinearLayout(this);
-        ticketActions.setOrientation(LinearLayout.HORIZONTAL);
-        Button saveTicket = button("Guardar combinación", ticketNumbers.size() == 6);
-        Button randomFill = button("Aleatorio", false);
-        Button clearTicket = button("Limpiar", false);
-        ticketActions.addView(saveTicket, new LinearLayout.LayoutParams(0, dp(44), 1.2f));
-        LinearLayout.LayoutParams randomParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        randomParams.leftMargin = dp(5);
-        ticketActions.addView(randomFill, randomParams);
-        LinearLayout.LayoutParams clearParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        clearParams.leftMargin = dp(5);
-        ticketActions.addView(clearTicket, clearParams);
-        ticket.addView(ticketActions, topMargin(matchWrap(), 8));
-        saveTicket.setEnabled(ticketNumbers.size() == 6);
-        saveTicket.setOnClickListener(view -> saveTicketCombination());
-        randomFill.setOnClickListener(view -> {
-            ticketNumbers.clear();
-            while (ticketNumbers.size() < 6) {
-                int number = random.nextInt(49) + 1;
-                if (!ticketNumbers.contains(number)) ticketNumbers.add(number);
-            }
-            java.util.Collections.sort(ticketNumbers);
-            focusedTicketNumber = 0;
-            showTab(0);
-        });
-        clearTicket.setEnabled(!ticketNumbers.isEmpty() || focusedTicketNumber > 0);
-        clearTicket.setOnClickListener(view -> {
-            ticketNumbers.clear();
-            focusedTicketNumber = 0;
-            showTab(0);
-        });
-
         for (int row = 0; row < 7; row++) {
             LinearLayout numberRow = new LinearLayout(this);
             numberRow.setGravity(Gravity.CENTER);
@@ -498,6 +466,38 @@ public final class MainActivity extends Activity {
             }
             ticket.addView(numberRow);
         }
+
+        LinearLayout ticketActions = new LinearLayout(this);
+        ticketActions.setOrientation(LinearLayout.HORIZONTAL);
+        Button saveTicket = button("Guardar combinación", ticketNumbers.size() == 6);
+        Button randomFill = button("Aleatorio", false);
+        Button clearTicket = button("Limpiar", false);
+        ticketActions.addView(saveTicket, new LinearLayout.LayoutParams(0, dp(44), 1.2f));
+        LinearLayout.LayoutParams randomParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        randomParams.leftMargin = dp(5);
+        ticketActions.addView(randomFill, randomParams);
+        LinearLayout.LayoutParams clearParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        clearParams.leftMargin = dp(5);
+        ticketActions.addView(clearTicket, clearParams);
+        ticket.addView(ticketActions, topMargin(matchWrap(), 12));
+        saveTicket.setEnabled(ticketNumbers.size() == 6);
+        saveTicket.setOnClickListener(view -> saveTicketCombination());
+        randomFill.setOnClickListener(view -> {
+            ticketNumbers.clear();
+            while (ticketNumbers.size() < 6) {
+                int number = random.nextInt(49) + 1;
+                if (!ticketNumbers.contains(number)) ticketNumbers.add(number);
+            }
+            java.util.Collections.sort(ticketNumbers);
+            focusedTicketNumber = 0;
+            showTab(0);
+        });
+        clearTicket.setEnabled(!ticketNumbers.isEmpty() || focusedTicketNumber > 0);
+        clearTicket.setOnClickListener(view -> {
+            ticketNumbers.clear();
+            focusedTicketNumber = 0;
+            showTab(0);
+        });
         if (!ticketNumbers.isEmpty() || focusedTicketNumber > 0) {
             List<Draw> draws = database.getDrawsSince(selectedGame, dateMonthsAgo(selectedMonths));
             int[] frequencies = LotteryStatistics.countFrequencies(draws);
