@@ -35,7 +35,6 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
-import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -57,6 +56,7 @@ public final class MainActivity extends Activity {
     private final Random random = new SecureRandom();
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final List<Button> tabButtons = new ArrayList<>();
+    private final int[] tabScrollPositions = new int[4];
     private final List<SavedCombination> currentCombinations = new ArrayList<>();
     private final List<Integer> ticketNumbers = new ArrayList<>();
     private int focusedTicketNumber;
@@ -311,12 +311,10 @@ public final class MainActivity extends Activity {
     }
 
     private void showTab(int tab) {
-        boolean refreshingCurrentTab = activeTab == tab;
-        int previousScrollY = 0;
-        if (refreshingCurrentTab && content != null && content.getChildCount() > 0) {
+        if (content != null && content.getChildCount() > 0) {
             View currentPage = content.getChildAt(0);
-            if (currentPage instanceof ScrollView) {
-                previousScrollY = currentPage.getScrollY();
+            if (currentPage instanceof ScrollView && activeTab >= 0 && activeTab < tabScrollPositions.length) {
+                tabScrollPositions[activeTab] = currentPage.getScrollY();
             }
         }
         activeTab = tab;
@@ -340,8 +338,8 @@ public final class MainActivity extends Activity {
         } else {
             content.addView(renderSaved());
         }
-        if (refreshingCurrentTab && previousScrollY > 0) {
-            final int scrollY = previousScrollY;
+        if (tabScrollPositions[tab] > 0) {
+            final int scrollY = tabScrollPositions[tab];
             content.post(() -> {
                 if (content.getChildCount() > 0 && content.getChildAt(0) instanceof ScrollView) {
                     content.getChildAt(0).scrollTo(0, scrollY);
@@ -428,6 +426,11 @@ public final class MainActivity extends Activity {
         int[] ticketFrequencies = LotteryStatistics.countFrequencies(
                 database.getDrawsSince(selectedGame, dateMonthsAgo(selectedMonths)));
         ticket.addView(text(ticketNumbers.size() + " de 6 números seleccionados", 12, TEXT, true));
+        ticket.addView(text("Colores según frecuencia: rojo caliente · azul frío · " +
+                "verde neutral · gris sin datos", 10, MUTED, false),
+                topMargin(matchWrap(), 3));
+        ticket.addView(text("Estadísticas calculadas para " + statisticsPeriodDescription() + ".",
+                10, MUTED, false), topMargin(matchWrap(), 2));
         LinearLayout picked = new LinearLayout(this);
         picked.setGravity(Gravity.CENTER);
         for (int i = 0; i < 6; i++) {
@@ -442,14 +445,28 @@ public final class MainActivity extends Activity {
         LinearLayout ticketActions = new LinearLayout(this);
         ticketActions.setOrientation(LinearLayout.HORIZONTAL);
         Button saveTicket = button("Guardar combinación", ticketNumbers.size() == 6);
+        Button randomFill = button("Aleatorio", false);
         Button clearTicket = button("Limpiar", false);
-        ticketActions.addView(saveTicket, new LinearLayout.LayoutParams(0, dp(44), 2f));
+        ticketActions.addView(saveTicket, new LinearLayout.LayoutParams(0, dp(44), 1.2f));
+        LinearLayout.LayoutParams randomParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        randomParams.leftMargin = dp(5);
+        ticketActions.addView(randomFill, randomParams);
         LinearLayout.LayoutParams clearParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        clearParams.leftMargin = dp(8);
+        clearParams.leftMargin = dp(5);
         ticketActions.addView(clearTicket, clearParams);
         ticket.addView(ticketActions, topMargin(matchWrap(), 8));
         saveTicket.setEnabled(ticketNumbers.size() == 6);
         saveTicket.setOnClickListener(view -> saveTicketCombination());
+        randomFill.setOnClickListener(view -> {
+            ticketNumbers.clear();
+            while (ticketNumbers.size() < 6) {
+                int number = random.nextInt(49) + 1;
+                if (!ticketNumbers.contains(number)) ticketNumbers.add(number);
+            }
+            java.util.Collections.sort(ticketNumbers);
+            focusedTicketNumber = 0;
+            showTab(0);
+        });
         clearTicket.setEnabled(!ticketNumbers.isEmpty() || focusedTicketNumber > 0);
         clearTicket.setOnClickListener(view -> {
             ticketNumbers.clear();
@@ -582,12 +599,14 @@ public final class MainActivity extends Activity {
         Integer[] numbers = orderedNumbers();
         Integer[] hottest = numbers.clone();
         Integer[] coldest = numbers.clone();
-        Arrays.sort(hottest, Comparator
-                .<Integer>comparingInt(number -> frequencies[number]).reversed()
-                .thenComparingInt(number -> number));
-        Arrays.sort(coldest, Comparator
-                .<Integer>comparingInt(number -> frequencies[number])
-                .thenComparingInt(number -> number));
+        Arrays.sort(hottest, (a, b) -> {
+            int diff = Integer.compare(frequencies[b], frequencies[a]);
+            return diff != 0 ? diff : Integer.compare(a, b);
+        });
+        Arrays.sort(coldest, (a, b) -> {
+            int diff = Integer.compare(frequencies[a], frequencies[b]);
+            return diff != 0 ? diff : Integer.compare(a, b);
+        });
 
         page.addView(text("Basado en " + draws.size() + " sorteos: " +
                         statisticsPeriodDescription() + ".",
