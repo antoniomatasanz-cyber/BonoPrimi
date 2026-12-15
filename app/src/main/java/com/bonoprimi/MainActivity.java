@@ -713,10 +713,12 @@ public final class MainActivity extends Activity {
                     combination,
                     formatter.format(new Date(combination.createdAt)),
                     frequencies);
+            LinearLayout actions = new LinearLayout(this);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            final int combinationIndex = i;
             if (combination.id < 0) {
-                Button save = button("Guardar combinación", false);
-                card.addView(save, topMargin(matchWrap(), 8));
-                final int combinationIndex = i;
+                Button save = button("Guardar", true);
+                actions.addView(save, new LinearLayout.LayoutParams(0, dp(42), 1f));
                 save.setOnClickListener(view -> {
                     SavedCombination pending = currentCombinations.get(combinationIndex);
                     long id = database.saveCombination(pending.game, pending.numbers,
@@ -727,7 +729,20 @@ public final class MainActivity extends Activity {
                     Toast.makeText(this, "Combinación guardada.", Toast.LENGTH_SHORT).show();
                     populateCombinations(container);
                 });
+            } else {
+                TextView saved = text("✓ Guardada", 12, GREEN, true);
+                saved.setGravity(Gravity.CENTER);
+                actions.addView(saved, new LinearLayout.LayoutParams(0, dp(42), 1f));
             }
+            Button remove = button("Quitar del generador", false);
+            LinearLayout.LayoutParams removeParams = new LinearLayout.LayoutParams(0, dp(42), 1f);
+            removeParams.leftMargin = dp(8);
+            actions.addView(remove, removeParams);
+            remove.setOnClickListener(view -> {
+                currentCombinations.remove(combinationIndex);
+                populateCombinations(container);
+            });
+            card.addView(actions, topMargin(matchWrap(), 8));
             container.addView(card);
         }
     }
