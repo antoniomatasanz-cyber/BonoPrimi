@@ -409,15 +409,24 @@ public final class MainActivity extends Activity {
 
     private View renderTicketPicker() {
         LinearLayout ticket = panel();
+        int[] ticketFrequencies = LotteryStatistics.countFrequencies(
+                database.getDrawsSince(selectedGame, dateMonthsAgo(selectedMonths)));
         ticket.addView(text(ticketNumbers.size() + " de 6 números seleccionados", 12, TEXT, true));
         LinearLayout picked = new LinearLayout(this);
         picked.setGravity(Gravity.CENTER);
         for (int i = 0; i < 6; i++) {
-            TextView slot = numberBubble(i < ticketNumbers.size()
-                    ? String.format(Locale.US, "%02d", ticketNumbers.get(i)) : "·", GREEN);
+            int selected = i < ticketNumbers.size() ? ticketNumbers.get(i) : 0;
+            int color = selected == 0 ? PANEL : ticketNumberColor(selected, ticketFrequencies);
+            TextView slot = numberBubble(selected == 0 ? "·"
+                    : String.format(Locale.US, "%02d", selected), color);
             picked.addView(slot);
         }
         ticket.addView(picked, topMargin(matchWrap(), 8));
+
+        Button saveTicket = button("Guardar combinación", ticketNumbers.size() == 6);
+        ticket.addView(saveTicket, topMargin(matchWrap(), 8));
+        saveTicket.setEnabled(ticketNumbers.size() == 6);
+        saveTicket.setOnClickListener(view -> saveTicketCombination());
 
         for (int row = 0; row < 7; row++) {
             LinearLayout numberRow = new LinearLayout(this);
@@ -425,6 +434,9 @@ public final class MainActivity extends Activity {
             for (int col = 1; col <= 7; col++) {
                 int number = row * 7 + col;
                 Button ball = button(String.format(Locale.US, "%02d", number), ticketNumbers.contains(number));
+                int ballColor = ticketNumberColor(number, ticketFrequencies);
+                ball.setBackground(rounded(ballColor, ballColor, dp(9)));
+                ball.setTextColor(Color.WHITE);
                 LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(40), 1f);
                 params.setMargins(dp(2), dp(2), dp(2), dp(2));
                 numberRow.addView(ball, params);
@@ -448,6 +460,23 @@ public final class MainActivity extends Activity {
                     topMargin(matchWrap(), 8));
         }
         return ticket;
+    }
+
+    private int ticketNumberColor(int number, int[] frequencies) {
+        return frequencyColor(LotteryStatistics.classifyNumber(number, frequencies));
+    }
+
+    private void saveTicketCombination() {
+        if (ticketNumbers.size() != 6) return;
+        int[] numbers = new int[6];
+        for (int i = 0; i < numbers.length; i++) numbers[i] = ticketNumbers.get(i);
+        Arrays.sort(numbers);
+        long id = database.saveCombination(selectedGame, numbers, -1, -1);
+        currentCombinations.add(new SavedCombination(id, selectedGame,
+                System.currentTimeMillis(), numbers, -1, -1));
+        Toast.makeText(this, "Combinación guardada.", Toast.LENGTH_SHORT).show();
+        ticketNumbers.clear();
+        showTab(0);
     }
 
     private View renderHistory() {
@@ -626,7 +655,7 @@ public final class MainActivity extends Activity {
         List<SavedCombination> combinations =
                 database.getSavedCombinations(selectedGame, 100);
         if (combinations.isEmpty()) {
-            page.addView(emptyState("Las apuestas que generes se guardarán aquí."));
+            page.addView(emptyState("Aquí aparecen las combinaciones que guardes explícitamente."));
         } else {
             SimpleDateFormat formatter = new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault());
             for (int i = 0; i < combinations.size(); i++) {
@@ -648,7 +677,7 @@ public final class MainActivity extends Activity {
         container.removeAllViews();
         List<SavedCombination> combinations = new ArrayList<>(currentCombinations);
         if (combinations.isEmpty()) {
-            container.addView(emptyState("Tus combinaciones generadas se guardarán aquí."));
+            container.addView(emptyState("Genera apuestas o elige seis números en tu boleto."));
             return;
         }
         List<Draw> draws = database.getDrawsSince(selectedGame, dateMonthsAgo(selectedMonths));
@@ -656,11 +685,27 @@ public final class MainActivity extends Activity {
         SimpleDateFormat formatter = new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault());
         for (int i = 0; i < combinations.size(); i++) {
             SavedCombination combination = combinations.get(i);
-            container.addView(combinationCard(
+            LinearLayout card = combinationCard(
                     i + 1,
                     combination,
                     formatter.format(new Date(combination.createdAt)),
-                    frequencies));
+                    frequencies);
+            if (combination.id < 0) {
+                Button save = button("Guardar combinación", false);
+                card.addView(save, topMargin(matchWrap(), 8));
+                final int combinationIndex = i;
+                save.setOnClickListener(view -> {
+                    SavedCombination pending = currentCombinations.get(combinationIndex);
+                    long id = database.saveCombination(pending.game, pending.numbers,
+                            pending.complementary, pending.reintegro);
+                    currentCombinations.set(combinationIndex, new SavedCombination(
+                            id, pending.game, System.currentTimeMillis(), pending.numbers,
+                            pending.complementary, pending.reintegro));
+                    Toast.makeText(this, "Combinación guardada.", Toast.LENGTH_SHORT).show();
+                    populateCombinations(container);
+                });
+            }
+            container.addView(card);
         }
     }
 
@@ -679,11 +724,10 @@ public final class MainActivity extends Activity {
                     random, frequencies, selectedStrategy);
             int complementary = CombinationGenerator.generateComplementary(random, numbers);
             int reintegro = CombinationGenerator.generateReintegro(random);
-            long id = database.saveCombination(selectedGame, numbers, complementary, reintegro);
             currentCombinations.add(new SavedCombination(
-                    id, selectedGame, System.currentTimeMillis(), numbers, complementary, reintegro));
+                    -1, selectedGame, System.currentTimeMillis(), numbers, complementary, reintegro));
         }
-        status.setText("Combinaciones guardadas en este dispositivo.");
+        status.setText("Combinaciones generadas. Guárdalas individualmente si quieres conservarlas.");
         populateCombinations(container);
     }
 
@@ -703,8 +747,9 @@ public final class MainActivity extends Activity {
                 }
                 text.append(String.format(Locale.US, "%02d", combination.numbers[i]));
             }
-            text.append(" C").append(combination.complementary)
-                    .append(" R").append(combination.reintegro).append('\n');
+            if (combination.complementary >= 0) text.append(" C").append(combination.complementary);
+            if (combination.reintegro >= 0) text.append(" R").append(combination.reintegro);
+            text.append('\n');
         }
         ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         clipboard.setPrimaryClip(ClipData.newPlainText("Combinaciones", text.toString()));
@@ -919,8 +964,12 @@ public final class MainActivity extends Activity {
             int freq = frequencies == null || number >= frequencies.length ? 0 : frequencies[number];
             balls.addView(frequencyNumberItem(number, color, freq));
         }
-        balls.addView(numberBubble("C" + combination.complementary, BLUE_BALL));
-        balls.addView(numberBubble("R" + combination.reintegro, ORANGE_BALL));
+        if (combination.complementary >= 0) {
+            balls.addView(numberBubble("C" + combination.complementary, BLUE_BALL));
+        }
+        if (combination.reintegro >= 0) {
+            balls.addView(numberBubble("R" + combination.reintegro, ORANGE_BALL));
+        }
         card.addView(balls, topMargin(matchWrap(), 8));
         card.setLayoutParams(topMargin(matchWrap(), 8));
         return card;
