@@ -630,7 +630,61 @@ public final class MainActivity extends Activity {
         addStatisticsColumns(coldPanel, coldest, coldLimit, frequencies, currentAbsences,
                 Color.rgb(48, 101, 207));
         page.addView(coldPanel, topMargin(matchWrap(), 10));
+
+        if (selectedGame == LotteryGame.PRIMITIVA) {
+            int[] reintegroCounts = LotteryStatistics.countReintegros(draws);
+            Integer[] digits = new Integer[10];
+            for (int digit = 0; digit < 10; digit++) {
+                digits[digit] = digit;
+            }
+            Arrays.sort(digits, (a, b) -> {
+                int diff = Integer.compare(reintegroCounts[b], reintegroCounts[a]);
+                return diff != 0 ? diff : Integer.compare(a, b);
+            });
+            int reintegroLimit = digits.length;
+            LinearLayout reintegroPanel = panel();
+            reintegroPanel.addView(text("Top reintegros (" +
+                    statisticsPeriodDescription() + ")", 12, TEXT, true));
+            addReintegroColumns(reintegroPanel, digits, reintegroLimit, reintegroCounts,
+                    ORANGE_BALL);
+            page.addView(reintegroPanel, topMargin(matchWrap(), 10));
+        }
         return scroll(page);
+    }
+
+    private void addReintegroColumns(
+            LinearLayout panel,
+            Integer[] digits,
+            int limit,
+            int[] reintegroCounts,
+            int color) {
+        LinearLayout columns = new LinearLayout(this);
+        columns.setOrientation(LinearLayout.HORIZONTAL);
+        columns.setGravity(Gravity.TOP);
+        int columnCount = (limit + 3) / 4;
+        for (int columnIndex = 0; columnIndex < columnCount; columnIndex++) {
+            LinearLayout column = new LinearLayout(this);
+            column.setOrientation(LinearLayout.VERTICAL);
+            column.setGravity(Gravity.CENTER_HORIZONTAL);
+            LinearLayout.LayoutParams columnParams = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            columns.addView(column, columnParams);
+            for (int row = 0; row < 4; row++) {
+                int index = columnIndex * 4 + row;
+                if (index >= limit) break;
+                int digit = digits[index];
+                LinearLayout item = new LinearLayout(this);
+                item.setOrientation(LinearLayout.VERTICAL);
+                item.setGravity(Gravity.CENTER_HORIZONTAL);
+                item.setPadding(0, dp(7), 0, dp(5));
+                item.addView(numberBubble(String.format(Locale.US, "%01d", digit), color));
+                TextView count = text(reintegroCounts[digit] + " veces", 9, MUTED, false);
+                count.setGravity(Gravity.CENTER);
+                item.addView(count, topMargin(wrapWrap(), 2));
+                column.addView(item, matchWrap());
+            }
+        }
+        panel.addView(columns, topMargin(matchWrap(), 5));
     }
 
     private void addStatisticsColumns(
