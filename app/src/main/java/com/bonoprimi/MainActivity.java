@@ -798,6 +798,12 @@ public final class MainActivity extends Activity {
         List<Draw> draws = database.getDrawsSince(selectedGame, dateMonthsAgo(selectedMonths));
         int[] frequencies = LotteryStatistics.countFrequencies(draws);
         SimpleDateFormat formatter = new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault());
+        Button removeAll = button("Quitar todas del generador", false);
+        removeAll.setOnClickListener(view -> {
+            currentCombinations.clear();
+            populateCombinations(container);
+        });
+        container.addView(removeAll, topMargin(matchWrap(), 4));
         for (int i = 0; i < combinations.size(); i++) {
             SavedCombination combination = combinations.get(i);
             LinearLayout card = combinationCard(
