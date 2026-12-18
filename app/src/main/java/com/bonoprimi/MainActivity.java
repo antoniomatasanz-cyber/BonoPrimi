@@ -21,6 +21,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
 import android.widget.EditText;
@@ -359,13 +360,19 @@ public final class MainActivity extends Activity {
         if (tabChanged && content.getChildCount() > 0) {
             enterAnimation(content.getChildAt(0));
         }
-        if (tabScrollPositions[tab] > 0) {
-            final int scrollY = tabScrollPositions[tab];
-            content.post(() -> {
-                if (content.getChildCount() > 0 && content.getChildAt(0) instanceof ScrollView) {
-                    content.getChildAt(0).scrollTo(0, scrollY);
-                }
-            });
+        final int restoreY = tabScrollPositions[tab];
+        if (restoreY > 0 && content.getChildAt(0) instanceof ScrollView) {
+            final ScrollView scrollView = (ScrollView) content.getChildAt(0);
+            scrollView.getViewTreeObserver().addOnGlobalLayoutListener(
+                    new ViewTreeObserver.OnGlobalLayoutListener() {
+                        @Override
+                        public void onGlobalLayout() {
+                            scrollView.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                            if (scrollView.getScrollY() != restoreY) {
+                                scrollView.scrollTo(0, restoreY);
+                            }
+                        }
+                    });
         }
     }
 
