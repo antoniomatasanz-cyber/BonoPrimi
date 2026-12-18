@@ -334,6 +334,7 @@ public final class MainActivity extends Activity {
                 tabScrollPositions[activeTab] = currentPage.getScrollY();
             }
         }
+        boolean tabChanged = tab != activeTab || content == null || content.getChildCount() == 0;
         activeTab = tab;
         if (content == null) {
             return;
@@ -355,14 +356,14 @@ public final class MainActivity extends Activity {
         } else {
             content.addView(renderSaved());
         }
-        if (content.getChildCount() > 0) {
+        if (tabChanged && content.getChildCount() > 0) {
             enterAnimation(content.getChildAt(0));
         }
         if (tabScrollPositions[tab] > 0) {
             final int scrollY = tabScrollPositions[tab];
             content.post(() -> {
                 if (content.getChildCount() > 0 && content.getChildAt(0) instanceof ScrollView) {
-                    ((ScrollView) content.getChildAt(0)).smoothScrollTo(0, scrollY);
+                    content.getChildAt(0).scrollTo(0, scrollY);
                 }
             });
         }
@@ -809,7 +810,6 @@ public final class MainActivity extends Activity {
     }
 
     private void populateCombinations(LinearLayout container) {
-        boolean hadContent = container.getChildCount() > 0;
         container.removeAllViews();
         List<SavedCombination> combinations = new ArrayList<>(currentCombinations);
         if (combinations.isEmpty()) {
@@ -863,9 +863,6 @@ public final class MainActivity extends Activity {
             });
             card.addView(actions, topMargin(matchWrap(), 8));
             container.addView(card);
-        }
-        if (hadContent) {
-            fadeIn(container, 150);
         }
     }
 
@@ -1332,12 +1329,6 @@ public final class MainActivity extends Activity {
                 .setInterpolator(new DecelerateInterpolator(1.6f))
                 .start();
     }
-
-    private void fadeIn(View view, long duration) {
-        view.setAlpha(0f);
-        view.animate().alpha(1f).setDuration(duration).start();
-    }
-
     private GradientDrawable rounded(int fillColor, int strokeColor, int radius) {
         return rounded(fillColor, strokeColor, radius, 1);
     }
