@@ -6,18 +6,22 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.database.sqlite.SQLiteException;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -104,7 +108,6 @@ public final class MainActivity extends Activity {
         balls.addView(pinNumberBall("23", BLUE_BALL));
         balls.addView(pinNumberBall("49", ORANGE_BALL));
         screen.addView(balls, topMargin(matchWrap(), 8));
-
         TextView games = text("BONOLOTO  ·  LA PRIMITIVA", 12, GREEN, true);
         games.setGravity(Gravity.CENTER);
         games.setLetterSpacing(0.08f);
@@ -184,6 +187,9 @@ public final class MainActivity extends Activity {
                 message.setText("No se pudo comprobar el PIN: " + exception.getMessage());
             }
         });
+        enterAnimation(balls);
+        enterAnimation(pinCard, 90);
+        enterAnimation(footer, 180);
         setContentView(screen);
     }
 
@@ -267,7 +273,8 @@ public final class MainActivity extends Activity {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setGravity(Gravity.CENTER_VERTICAL);
-        content.addView(text("BONOLOTO  ·  LA PRIMITIVA", 12, GREEN, true));
+        TextView gamesLabel = text("BONOLOTO  ·  LA PRIMITIVA", 12, GREEN, true);
+        content.addView(gamesLabel);
         TextView title = text("Todo sobre\ntus sorteos", 34, TEXT, true);
         content.addView(title, topMargin(matchWrap(), 12));
         TextView intro = text("Una forma sencilla de consultar resultados y organizar tus combinaciones.",
@@ -275,12 +282,15 @@ public final class MainActivity extends Activity {
         intro.setLineSpacing(dp(4), 1f);
         content.addView(intro, topMargin(matchWrap(), 10));
 
-        content.addView(welcomeFeature("01", "Histórico", "Revisa los últimos sorteos y abre la web oficial de SELAE."),
-                topMargin(matchWrap(), 28));
-        content.addView(welcomeFeature("02", "Estadísticas", "Explora frecuencias y ausencias de los números."),
-                topMargin(matchWrap(), 10));
-        content.addView(welcomeFeature("03", "Tus combinaciones", "Genera, guarda y consulta tus apuestas."),
-                topMargin(matchWrap(), 10));
+        View featureHistory = welcomeFeature("01", "Histórico",
+                "Revisa los últimos sorteos y abre la web oficial de SELAE.");
+        content.addView(featureHistory, topMargin(matchWrap(), 28));
+        View featureStatistics = welcomeFeature("02", "Estadísticas",
+                "Explora frecuencias y ausencias de los números.");
+        content.addView(featureStatistics, topMargin(matchWrap(), 10));
+        View featureCombinations = welcomeFeature("03", "Tus combinaciones",
+                "Genera, guarda y consulta tus apuestas.");
+        content.addView(featureCombinations, topMargin(matchWrap(), 10));
         welcome.addView(content, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
@@ -288,6 +298,13 @@ public final class MainActivity extends Activity {
         welcome.addView(start, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
         start.setOnClickListener(view -> showMainScreen());
+        enterAnimation(gamesLabel);
+        enterAnimation(title, 40);
+        enterAnimation(intro, 80);
+        enterAnimation(featureHistory, 130);
+        enterAnimation(featureStatistics, 190);
+        enterAnimation(featureCombinations, 250);
+        enterAnimation(start, 330);
         setContentView(welcome);
     }
 
@@ -322,10 +339,10 @@ public final class MainActivity extends Activity {
             return;
         }
         for (int i = 0; i < tabButtons.size(); i++) {
-            tabButtons.get(i).setBackground(rounded(
+            tabButtons.get(i).setBackground(rippled(rounded(
                     i == tab ? GREEN : PANEL,
                     i == tab ? GREEN : PANEL,
-                    dp(9)));
+                    dp(9))));
             tabButtons.get(i).setTextColor(i == tab ? BACKGROUND : TEXT);
         }
         content.removeAllViews();
@@ -338,11 +355,14 @@ public final class MainActivity extends Activity {
         } else {
             content.addView(renderSaved());
         }
+        if (content.getChildCount() > 0) {
+            enterAnimation(content.getChildAt(0));
+        }
         if (tabScrollPositions[tab] > 0) {
             final int scrollY = tabScrollPositions[tab];
             content.post(() -> {
                 if (content.getChildCount() > 0 && content.getChildAt(0) instanceof ScrollView) {
-                    content.getChildAt(0).scrollTo(0, scrollY);
+                    ((ScrollView) content.getChildAt(0)).smoothScrollTo(0, scrollY);
                 }
             });
         }
@@ -789,6 +809,7 @@ public final class MainActivity extends Activity {
     }
 
     private void populateCombinations(LinearLayout container) {
+        boolean hadContent = container.getChildCount() > 0;
         container.removeAllViews();
         List<SavedCombination> combinations = new ArrayList<>(currentCombinations);
         if (combinations.isEmpty()) {
@@ -842,6 +863,9 @@ public final class MainActivity extends Activity {
             });
             card.addView(actions, topMargin(matchWrap(), 8));
             container.addView(card);
+        }
+        if (hadContent) {
+            fadeIn(container, 150);
         }
     }
 
@@ -1267,11 +1291,51 @@ public final class MainActivity extends Activity {
         button.setMinimumHeight(0);
         button.setPadding(dp(6), 0, dp(6), 0);
         button.setTextColor(primary ? BACKGROUND : TEXT);
-        button.setBackground(rounded(
+        button.setBackground(rippled(rounded(
                 primary ? GREEN : PANEL,
                 primary ? GREEN : PANEL,
-                dp(9)));
+                dp(9))));
+        pressScale(button);
         return button;
+    }
+
+    private RippleDrawable rippled(GradientDrawable content) {
+        return new RippleDrawable(
+                ColorStateList.valueOf(Color.argb(60, 255, 255, 255)), content, content);
+    }
+
+    private void pressScale(View view) {
+        view.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    v.animate().scaleX(0.96f).scaleY(0.96f).setDuration(80).start();
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(130).start();
+                    break;
+            }
+            return false;
+        });
+    }
+
+    private void enterAnimation(View view) {
+        enterAnimation(view, 0);
+    }
+
+    private void enterAnimation(View view, long delay) {
+        view.setAlpha(0f);
+        view.setTranslationY(dp(12));
+        view.animate().alpha(1f).translationY(0f)
+                .setDuration(200)
+                .setStartDelay(delay)
+                .setInterpolator(new DecelerateInterpolator(1.6f))
+                .start();
+    }
+
+    private void fadeIn(View view, long duration) {
+        view.setAlpha(0f);
+        view.animate().alpha(1f).setDuration(duration).start();
     }
 
     private GradientDrawable rounded(int fillColor, int strokeColor, int radius) {
