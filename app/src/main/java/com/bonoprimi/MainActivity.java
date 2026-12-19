@@ -504,8 +504,7 @@ public final class MainActivity extends FragmentActivity {
         int[] ticketFrequencies = LotteryStatistics.countFrequencies(
                 database.getDrawsSince(selectedGame, dateMonthsAgo(selectedMonths)));
         ticket.addView(text(ticketNumbers.size() + " de 6 números seleccionados", 12, TEXT, true));
-        ticket.addView(text("Colores según frecuencia: rojo caliente · azul frío · " +
-                "verde neutral · gris sin datos", 10, MUTED, false),
+        ticket.addView(text("Colores: caliente · frío · neutral · sin datos", 10, MUTED, false),
                 topMargin(matchWrap(), 3));
         LinearLayout picked = new LinearLayout(this);
         picked.setGravity(Gravity.CENTER);
@@ -517,7 +516,9 @@ public final class MainActivity extends FragmentActivity {
                     : frequencyNumberItem(selected, color, ticketFrequencies[selected]);
             picked.addView(slot);
         }
-        ticket.addView(picked, topMargin(matchWrap(), 8));
+        LinearLayout.LayoutParams pickedParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        ticket.addView(picked, topMargin(pickedParams, 4));
 
         for (int row = 0; row < 7; row++) {
             LinearLayout numberRow = new LinearLayout(this);
@@ -546,7 +547,10 @@ public final class MainActivity extends FragmentActivity {
 
         LinearLayout ticketActions = new LinearLayout(this);
         ticketActions.setOrientation(LinearLayout.HORIZONTAL);
-        Button saveTicket = button("Guardar combinación", ticketNumbers.size() == 6);
+        Button saveTicket = button("Guardar boleto", ticketNumbers.size() == 6);
+        saveTicket.setSingleLine(true);
+        saveTicket.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        saveTicket.setGravity(Gravity.CENTER);
         Button randomFill = button("Rellenar", false);
         Button clearTicket = button("Limpiar", false);
         ticketActions.addView(saveTicket, new LinearLayout.LayoutParams(0, dp(44), 1.2f));
@@ -556,7 +560,7 @@ public final class MainActivity extends FragmentActivity {
         LinearLayout.LayoutParams clearParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
         clearParams.leftMargin = dp(5);
         ticketActions.addView(clearTicket, clearParams);
-        ticket.addView(ticketActions, topMargin(matchWrap(), 12));
+        ticket.addView(ticketActions, topMargin(matchWrap(), 8));
         saveTicket.setEnabled(ticketNumbers.size() == 6);
         saveTicket.setOnClickListener(view -> saveTicketCombination());
         randomFill.setOnClickListener(view -> {
