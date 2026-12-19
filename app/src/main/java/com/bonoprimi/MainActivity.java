@@ -536,8 +536,9 @@ public final class MainActivity extends FragmentActivity {
                             }
                             showTab(1);
                         });
-                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(48), 1f);
-                params.setMargins(dp(2), dp(2), dp(2), dp(2));
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                params.setMargins(dp(2), dp(1), dp(2), dp(1));
                 numberRow.addView(ball, params);
             }
             ticket.addView(numberRow);
@@ -582,6 +583,7 @@ public final class MainActivity extends FragmentActivity {
         LinearLayout item = new LinearLayout(this);
         item.setOrientation(LinearLayout.VERTICAL);
         item.setGravity(Gravity.CENTER);
+        item.setMinimumHeight(dp(50));
         item.setOnClickListener(listener);
 
         Button bubble = button(String.format(Locale.US, "%02d", number), false);
