@@ -79,7 +79,7 @@ public final class MainActivity extends FragmentActivity {
     private FrameLayout content;
     private LotteryGame selectedGame = LotteryGame.PRIMITIVA;
     private GenerationStrategy selectedStrategy = GenerationStrategy.BALANCED;
-    private int selectedMonths = 6;
+    private int selectedMonths = 3;
     private int selectedBetCount = 2;
     private int activeTab;
     private String syncStatus = "Histórico pendiente de sincronizar.";
@@ -496,7 +496,7 @@ public final class MainActivity extends FragmentActivity {
         page.addView(sectionLabel("Rellena tu boleto · elige 6 números"),
                 topMargin(matchWrap(), 10));
         page.addView(renderTicketPicker());
-        return scroll(page);
+        return page;
     }
 
     private View renderTicketPicker() {
@@ -507,8 +507,6 @@ public final class MainActivity extends FragmentActivity {
         ticket.addView(text("Colores según frecuencia: rojo caliente · azul frío · " +
                 "verde neutral · gris sin datos", 10, MUTED, false),
                 topMargin(matchWrap(), 3));
-        ticket.addView(text("Estadísticas calculadas para " + statisticsPeriodDescription() + ".",
-                10, MUTED, false), topMargin(matchWrap(), 2));
         LinearLayout picked = new LinearLayout(this);
         picked.setGravity(Gravity.CENTER);
         for (int i = 0; i < 6; i++) {
@@ -526,24 +524,21 @@ public final class MainActivity extends FragmentActivity {
             numberRow.setGravity(Gravity.CENTER);
             for (int col = 1; col <= 7; col++) {
                 int number = row * 7 + col;
-                Button ball = button(String.format(Locale.US, "%02d\n%dx",
-                        number, ticketFrequencies[number]), ticketNumbers.contains(number));
-                ball.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
                 int ballColor = ticketNumberColor(number, ticketFrequencies);
                 boolean isSelected = ticketNumbers.contains(number);
-                int strokeColor = isSelected ? Color.WHITE : ballColor;
-                int strokeWidth = isSelected ? 3 : 1;
-                ball.setBackground(rounded(ballColor, strokeColor, dp(9), strokeWidth));
-                ball.setTextColor(Color.WHITE);
+                View ball = ticketNumberButton(number, ballColor, ticketFrequencies[number],
+                        isSelected, view -> {
+                            focusedTicketNumber = number;
+                            if (ticketNumbers.contains(number)) {
+                                ticketNumbers.remove(Integer.valueOf(number));
+                            } else if (ticketNumbers.size() < 6) {
+                                ticketNumbers.add(number);
+                            }
+                            showTab(1);
+                        });
                 LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(48), 1f);
                 params.setMargins(dp(2), dp(2), dp(2), dp(2));
                 numberRow.addView(ball, params);
-                ball.setOnClickListener(view -> {
-                    focusedTicketNumber = number;
-                    if (ticketNumbers.contains(number)) ticketNumbers.remove(Integer.valueOf(number));
-                    else if (ticketNumbers.size() < 6) ticketNumbers.add(number);
-                    showTab(1);
-                });
             }
             ticket.addView(numberRow);
         }
@@ -579,27 +574,34 @@ public final class MainActivity extends FragmentActivity {
             focusedTicketNumber = 0;
             showTab(1);
         });
-        if (!ticketNumbers.isEmpty() || focusedTicketNumber > 0) {
-            List<Draw> draws = database.getDrawsSince(selectedGame, dateMonthsAgo(selectedMonths));
-            int[] frequencies = LotteryStatistics.countFrequencies(draws);
-            int[] absences = LotteryStatistics.countCurrentAbsences(database.getDraws(selectedGame, 0));
-            ticket.addView(sectionLabel("Estadísticas de la combinación"),
-                    topMargin(matchWrap(), 8));
-            List<Integer> numbersToShow = ticketNumbers.isEmpty()
-                    ? java.util.Collections.singletonList(focusedTicketNumber)
-                    : new ArrayList<>(ticketNumbers);
-            for (int n : numbersToShow) {
-                LotteryStatistics.FrequencyCategory category =
-                        LotteryStatistics.classifyNumber(n, frequencies);
-                String label = category == LotteryStatistics.FrequencyCategory.HOT
-                        ? "Caliente" : category == LotteryStatistics.FrequencyCategory.COLD
-                        ? "Frío" : category == LotteryStatistics.FrequencyCategory.NO_DATA
-                        ? "Sin datos" : "Neutral";
-                ticket.addView(statisticBallView(n, frequencies[n], draws.size(), absences[n],
-                        frequencyColor(category), label));
-            }
-        }
         return ticket;
+    }
+
+    private View ticketNumberButton(
+            int number, int color, int frequency, boolean selected, View.OnClickListener listener) {
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setGravity(Gravity.CENTER);
+        item.setOnClickListener(listener);
+
+        Button bubble = button(String.format(Locale.US, "%02d", number), false);
+        bubble.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        bubble.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        bubble.setGravity(Gravity.CENTER);
+        bubble.setPadding(0, 0, 0, 0);
+        bubble.setMinWidth(0);
+        bubble.setMinimumWidth(0);
+        bubble.setTextColor(Color.WHITE);
+        int strokeColor = selected ? Color.WHITE : color;
+        int strokeWidth = selected ? 3 : 1;
+        bubble.setBackground(rippled(rounded(color, strokeColor, dp(18), strokeWidth)));
+        bubble.setOnClickListener(listener);
+        item.addView(bubble, new LinearLayout.LayoutParams(dp(36), dp(36)));
+
+        TextView frequencyView = text(frequency + "x", 8, selected ? Color.WHITE : MUTED, false);
+        frequencyView.setGravity(Gravity.CENTER);
+        item.addView(frequencyView, topMargin(wrapWrap(), 1));
+        return item;
     }
 
     private int ticketNumberColor(int number, int[] frequencies) {
@@ -616,7 +618,8 @@ public final class MainActivity extends FragmentActivity {
                 System.currentTimeMillis(), numbers, -1, -1));
         Toast.makeText(this, "Combinación guardada.", Toast.LENGTH_SHORT).show();
         ticketNumbers.clear();
-        showTab(3);
+        focusedTicketNumber = 0;
+        showTab(1);
     }
 
     private View renderHistory() {
@@ -654,10 +657,6 @@ public final class MainActivity extends FragmentActivity {
             }
         }
         return scroll(page);
-    }
-
-    private String statisticsPeriodDescription() {
-        return selectedMonths == 3 ? "últimos 3 meses" : "últimos 6 meses";
     }
 
     private void addHistorySourceNote(LinearLayout page) {
@@ -1150,43 +1149,6 @@ public final class MainActivity extends FragmentActivity {
         item.setLayoutParams(itemParams);
         return item;
     }
-
-    private View statisticBallView(
-            int number, int frequency, int totalDraws, int currentAbsence, int ballColor, String categoryLabel) {
-        LinearLayout item = new LinearLayout(this);
-        item.setOrientation(LinearLayout.HORIZONTAL);
-        item.setGravity(Gravity.CENTER_VERTICAL);
-        item.setPadding(dp(4), dp(4), dp(4), dp(4));
-
-        item.addView(numberBubble(String.format(Locale.US, "%02d", number), ballColor));
-
-        LinearLayout details = new LinearLayout(this);
-        details.setOrientation(LinearLayout.VERTICAL);
-        details.setPadding(dp(8), 0, 0, 0);
-
-        int misses = totalDraws > 0 ? LotteryStatistics.countMisses(totalDraws, frequency) : 0;
-        String freqText = categoryLabel + " · " + frequency + " veces";
-        details.addView(text(freqText, 11, ballColor, true));
-
-        if (totalDraws > 0) {
-            String missText = String.format(Locale.getDefault(), "No salió en %d de %d sorteos",
-                    misses, totalDraws);
-            details.addView(text(missText, 10, MUTED, false), topMargin(matchWrap(), 1));
-        }
-
-        if (currentAbsence >= 0) {
-            String absText = String.format(Locale.getDefault(), "Ausencia actual: %d sorteos",
-                    currentAbsence);
-            details.addView(text(absText, 10, MUTED, false), topMargin(matchWrap(), 1));
-        }
-
-        item.addView(details, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        return topMargin(item, 4);
-    }
-
-
-
-
 
     private TextView numberBubble(String label, int color) {
         TextView bubble = text(label, 10, Color.WHITE, true);
