@@ -67,18 +67,20 @@ public final class MainActivity extends FragmentActivity {
     private final Random random = new SecureRandom();
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final List<Button> tabButtons = new ArrayList<>();
+    private final List<View> tabIndicators = new ArrayList<>();
     private final int[] tabScrollPositions = new int[5];
     private final List<SavedCombination> currentCombinations = new ArrayList<>();
     private final List<Integer> ticketNumbers = new ArrayList<>();
     private int focusedTicketNumber;
     private DatabaseHelper database;
     private LotteryApi lotteryApi;
+    private final BiometricKeyManager biometricKeyManager = new BiometricKeyManager();
     private LinearLayout root;
     private FrameLayout content;
     private LotteryGame selectedGame = LotteryGame.PRIMITIVA;
     private GenerationStrategy selectedStrategy = GenerationStrategy.BALANCED;
     private int selectedMonths = 6;
-    private int selectedBetCount = 4;
+    private int selectedBetCount = 2;
     private int activeTab;
     private String syncStatus = "Histórico pendiente de sincronizar.";
 
@@ -169,6 +171,14 @@ public final class MainActivity extends FragmentActivity {
             return;
         }
 
+        final BiometricPrompt.CryptoObject cryptoObject;
+        try {
+            cryptoObject = biometricKeyManager.createCryptoObject();
+        } catch (Exception exception) {
+            message.setText("No se pudo preparar Keystore: " + errorMessage(exception));
+            return;
+        }
+
         BiometricPrompt prompt = new BiometricPrompt(
                 this,
                 command -> runOnUiThread(command),
@@ -176,7 +186,13 @@ public final class MainActivity extends FragmentActivity {
                     @Override
                     public void onAuthenticationSucceeded(
                             BiometricPrompt.AuthenticationResult result) {
-                        showWelcomeThenMain();
+                        try {
+                            biometricKeyManager.verifyCryptoObject(result.getCryptoObject());
+                            showWelcomeThenMain();
+                        } catch (Exception exception) {
+                            message.setText("Keystore no pudo validar la autenticación: "
+                                    + errorMessage(exception));
+                        }
                     }
 
                     @Override
@@ -194,9 +210,10 @@ public final class MainActivity extends FragmentActivity {
         BiometricPrompt.PromptInfo promptInfo = new BiometricPrompt.PromptInfo.Builder()
                 .setTitle("Desbloquear PrimiSimple Pro")
                 .setSubtitle("Usa tu huella digital")
+                .setNegativeButtonText("Cancelar")
                 .setAllowedAuthenticators(BIOMETRIC_STRONG)
                 .build();
-        prompt.authenticate(promptInfo);
+        prompt.authenticate(promptInfo, cryptoObject);
     }
 
     private String biometricUnavailableMessage(int status) {
@@ -234,10 +251,11 @@ public final class MainActivity extends FragmentActivity {
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         tabs.setPadding(dp(8), dp(8), dp(8), dp(4));
         tabButtons.clear();
+        tabIndicators.clear();
         String[] labels = {"Generador", "Boleto", "Histórico", "Guardadas", "Verificar"};
         for (int i = 0; i < labels.length; i++) {
             final int tab = i;
-            Button tabButton = button(labels[i], i == activeTab);
+            Button tabButton = button(labels[i], false);
             tabButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(40), 1);
             params.setMargins(dp(2), 0, dp(2), 0);
@@ -246,6 +264,19 @@ public final class MainActivity extends FragmentActivity {
             tabButton.setOnClickListener(view -> showTab(tab));
         }
         root.addView(tabs, matchWrap());
+
+        LinearLayout indicatorRow = new LinearLayout(this);
+        indicatorRow.setOrientation(LinearLayout.HORIZONTAL);
+        indicatorRow.setPadding(dp(8), 0, dp(8), dp(4));
+        for (int i = 0; i < labels.length; i++) {
+            View indicator = new View(this);
+            LinearLayout.LayoutParams indicatorParams = new LinearLayout.LayoutParams(0, dp(3), 1);
+            indicatorParams.setMargins(dp(2), 0, dp(2), 0);
+            indicator.setBackgroundColor(Color.TRANSPARENT);
+            indicatorRow.addView(indicator, indicatorParams);
+            tabIndicators.add(indicator);
+        }
+        root.addView(indicatorRow, matchWrap());
 
         content = new FrameLayout(this);
         root.addView(content, new LinearLayout.LayoutParams(
@@ -334,11 +365,11 @@ public final class MainActivity extends FragmentActivity {
             return;
         }
         for (int i = 0; i < tabButtons.size(); i++) {
-            tabButtons.get(i).setBackground(rippled(rounded(
-                    i == tab ? GREEN : PANEL,
-                    i == tab ? GREEN : PANEL,
-                    dp(9))));
-            tabButtons.get(i).setTextColor(i == tab ? BACKGROUND : TEXT);
+            tabButtons.get(i).setBackground(rippled(rounded(PANEL, PANEL, dp(9))));
+            tabButtons.get(i).setTextColor(TEXT);
+            if (i < tabIndicators.size()) {
+                tabIndicators.get(i).setBackgroundColor(i == tab ? GREEN : Color.TRANSPARENT);
+            }
         }
         content.removeAllViews();
         if (tab == 0) {
