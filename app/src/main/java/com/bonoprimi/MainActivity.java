@@ -256,7 +256,13 @@ public final class MainActivity extends FragmentActivity {
         for (int i = 0; i < labels.length; i++) {
             final int tab = i;
             Button tabButton = button(labels[i], false);
-            tabButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            tabButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            tabButton.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            tabButton.setGravity(Gravity.CENTER);
+            tabButton.setSingleLine(true);
+            tabButton.setMinWidth(0);
+            tabButton.setMinimumWidth(0);
+            tabButton.setPadding(0, 0, 0, 0);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(40), 1);
             params.setMargins(dp(2), 0, dp(2), 0);
             tabs.addView(tabButton, params);
