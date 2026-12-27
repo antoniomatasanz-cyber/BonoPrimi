@@ -66,6 +66,7 @@ public final class MainActivity extends FragmentActivity {
     private static final String LEGACY_PIN_PREFERENCES = "access_pin";
     private final Random random = new SecureRandom();
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final Object dbLock = new Object();
     private final List<Button> tabButtons = new ArrayList<>();
     private final List<View> tabIndicators = new ArrayList<>();
     private final int[] tabScrollPositions = new int[5];
@@ -83,6 +84,12 @@ public final class MainActivity extends FragmentActivity {
     private int selectedBetCount = 2;
     private int activeTab;
     private String syncStatus = "Histórico pendiente de sincronizar.";
+    private boolean isSyncing;
+    private volatile boolean syncWorkerActive;
+    private volatile boolean activityDestroyed;
+    private TextView syncStatusView;
+    private Button syncActionButton;
+    private LinearLayout generatorCombinationsView;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -95,8 +102,13 @@ public final class MainActivity extends FragmentActivity {
 
     @Override
     protected void onDestroy() {
+        activityDestroyed = true;
         executor.shutdownNow();
-        database.close();
+        synchronized (dbLock) {
+            if (!syncWorkerActive && database != null) {
+                database.close();
+            }
+        }
         super.onDestroy();
     }
 
@@ -377,6 +389,9 @@ public final class MainActivity extends FragmentActivity {
                 tabIndicators.get(i).setBackgroundColor(i == tab ? GREEN : Color.TRANSPARENT);
             }
         }
+        syncStatusView = null;
+        syncActionButton = null;
+        generatorCombinationsView = null;
         content.removeAllViews();
         if (tab == 0) {
             content.addView(renderGenerator());
@@ -451,8 +466,12 @@ public final class MainActivity extends FragmentActivity {
                 }));
 
         Button updateHistory = button("Actualizar histórico", false);
+        updateHistory.setEnabled(!isSyncing);
+        updateHistory.setAlpha(isSyncing ? 0.6f : 1f);
+        syncActionButton = updateHistory;
         page.addView(updateHistory, topMargin(matchWrap(), 8));
         TextView status = text(syncStatus, 12, syncStatusColor(), false);
+        syncStatusView = status;
         page.addView(status, topMargin(matchWrap(), 4));
         updateHistory.setOnClickListener(view -> syncHistory());
 
@@ -473,11 +492,16 @@ public final class MainActivity extends FragmentActivity {
                         " menos frecuentes. Cada apuesta muestra apariciones y ausencias.",
                 10, MUTED, false), topMargin(matchWrap(), 6));
 
+        TextView generationStatus = text("", 12, MUTED, false);
+        generationStatus.setVisibility(View.GONE);
+        page.addView(generationStatus, topMargin(matchWrap(), 6));
+
         LinearLayout combinations = new LinearLayout(this);
         combinations.setOrientation(LinearLayout.VERTICAL);
+        generatorCombinationsView = combinations;
         page.addView(combinations, topMargin(matchWrap(), 8));
         populateCombinations(combinations);
-        generate.setOnClickListener(view -> generateCombinations(combinations, status));
+        generate.setOnClickListener(view -> generateCombinations(combinations, generationStatus));
         copy.setOnClickListener(view -> copyCombinations());
         return scroll(page);
     }
@@ -501,8 +525,7 @@ public final class MainActivity extends FragmentActivity {
 
     private View renderTicketPicker() {
         LinearLayout ticket = panel();
-        int[] ticketFrequencies = LotteryStatistics.countFrequencies(
-                database.getDrawsSince(selectedGame, dateMonthsAgo(selectedMonths)));
+        int[] ticketFrequencies = loadFrequenciesForPeriod(selectedGame, selectedMonths);
         ticket.addView(text(ticketNumbers.size() + " de 6 números seleccionados", 12, TEXT, true));
         ticket.addView(text("Colores: caliente · frío · neutral · sin datos", 10, MUTED, false),
                 topMargin(matchWrap(), 3));
@@ -631,11 +654,24 @@ public final class MainActivity extends FragmentActivity {
     private View renderHistory() {
         LinearLayout page = page();
         addGameSelector(page, 2);
-        page.addView(sectionLabel("Histórico de " + selectedGame.displayName));
+        page.addView(sectionLabel("Periodo:"));
+        page.addView(choiceRow(
+                new String[]{"3 Meses", "6 Meses"},
+                selectedMonths == 3 ? 0 : 1,
+                index -> {
+                    selectedMonths = index == 0 ? 3 : 6;
+                    showTab(2);
+                }));
+        page.addView(sectionLabel("Histórico de " + selectedGame.displayName),
+                topMargin(matchWrap(), 10));
         Button updateHistory = button("Actualizar histórico", true);
+        updateHistory.setEnabled(!isSyncing);
+        updateHistory.setAlpha(isSyncing ? 0.6f : 1f);
+        syncActionButton = updateHistory;
         page.addView(updateHistory, topMargin(matchWrap(), 8));
-        page.addView(text(syncStatus, 12, syncStatusColor(), false),
-                topMargin(matchWrap(), 4));
+        TextView status = text(syncStatus, 12, syncStatusColor(), false);
+        syncStatusView = status;
+        page.addView(status, topMargin(matchWrap(), 4));
         TextView officialLink = text("Loterías y Apuestas del Estado ↗", 13, GREEN, true);
         officialLink.setPaintFlags(officialLink.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
         officialLink.setClickable(true);
@@ -643,19 +679,19 @@ public final class MainActivity extends FragmentActivity {
                 Intent.ACTION_VIEW,
                 Uri.parse("https://www.loteriasyapuestas.es/"))));
         page.addView(officialLink, topMargin(matchWrap(), 6));
-        addHistorySourceNote(page);
+        String periodStart = dateMonthsAgo(selectedMonths);
+        List<Draw> draws = database.getDrawsSince(selectedGame, periodStart);
+        addHistorySourceNote(page, draws.size());
         updateHistory.setOnClickListener(view -> syncHistory());
 
-        List<Draw> draws = database.getDraws(selectedGame, 50);
         if (draws.isEmpty()) {
             page.addView(emptyState(
-                    "Todavía no hay resultados guardados. Actualiza el histórico para descargarlos."));
+                    "Todavía no hay resultados guardados para este periodo. Actualiza el histórico para descargarlos."));
         } else {
-            int[] frequencies = LotteryStatistics.countFrequencies(
-                    database.getDraws(selectedGame, 0));
+            int[] frequencies = LotteryStatistics.countFrequencies(draws);
             page.addView(text(
-                    "Mostrando " + draws.size() + " resultados recientes de " +
-                            selectedGame.displayName + " (máximo 50).",
+                    "Mostrando " + draws.size() + " sorteos de los últimos " +
+                            selectedMonths + " meses (" + selectedGame.displayName + ").",
                     12, MUTED, false),
                     topMargin(matchWrap(), 8));
             for (Draw draw : draws) {
@@ -665,24 +701,27 @@ public final class MainActivity extends FragmentActivity {
         return scroll(page);
     }
 
-    private void addHistorySourceNote(LinearLayout page) {
+    private void addHistorySourceNote(LinearLayout page, int periodCount) {
         HistorySourceInfo sourceInfo = database.getHistorySourceInfo(selectedGame);
         if (sourceInfo == null) {
+            if (periodCount > 0) {
+                page.addView(text(
+                        "Base local precargada con " + periodCount + " sorteos en este periodo.",
+                        11, MUTED, false), topMargin(matchWrap(), 4));
+            }
             return;
         }
         String message;
         if ("Combinación Ganadora".equals(sourceInfo.source)) {
-            message = "Fuente alternativa: Combinación Ganadora. " +
-                    sourceInfo.recentDrawCount + " resultados recientes consultados.";
-            if (sourceInfo.recentStatistics == null) {
-                message += " Sus estadísticas de 50 sorteos no están disponibles.";
-            } else {
-                message += " Estadísticas disponibles para los últimos " +
-                        sourceInfo.recentStatistics.drawCount +
-                        " sorteos; esto no completa el histórico ni los periodos anuales.";
+            message = "Respaldo: Combinación Ganadora (" + sourceInfo.recentDrawCount +
+                    " recientes; " + periodCount + " en este periodo).";
+            if (sourceInfo.recentStatistics != null) {
+                message += " Estadísticas disponibles de los últimos " +
+                        sourceInfo.recentStatistics.drawCount + " sorteos.";
             }
         } else {
-            message = "Última fuente: SELAE (" + sourceInfo.recentDrawCount + " sorteos recibidos).";
+            message = "Última fuente: SELAE (" + sourceInfo.recentDrawCount +
+                    " sorteos recibidos; " + periodCount + " en este periodo).";
         }
         page.addView(text(message, 11, MUTED, false), topMargin(matchWrap(), 4));
     }
@@ -785,8 +824,7 @@ public final class MainActivity extends FragmentActivity {
             container.addView(emptyState("Genera apuestas o elige seis números en tu boleto."));
             return;
         }
-        List<Draw> draws = database.getDrawsSince(selectedGame, dateMonthsAgo(selectedMonths));
-        int[] frequencies = LotteryStatistics.countFrequencies(draws);
+        int[] frequencies = loadFrequenciesForPeriod(selectedGame, selectedMonths);
         SimpleDateFormat formatter = new SimpleDateFormat("dd/MM HH:mm", Locale.getDefault());
         Button removeAll = button("Quitar todas del generador", false);
         removeAll.setOnClickListener(view -> {
@@ -836,14 +874,22 @@ public final class MainActivity extends FragmentActivity {
     }
 
     private void generateCombinations(LinearLayout container, TextView status) {
-        List<Draw> draws = database.getDrawsSince(selectedGame, dateMonthsAgo(selectedMonths));
+        int[] frequencies = loadFrequenciesForPeriod(selectedGame, selectedMonths);
+        boolean hasFrequencyData = false;
+        for (int number = 1; number <= 49; number++) {
+            if (frequencies[number] > 0) {
+                hasFrequencyData = true;
+                break;
+            }
+        }
         if ((selectedStrategy == GenerationStrategy.HOT ||
-                selectedStrategy == GenerationStrategy.COLD) && draws.isEmpty()) {
+                selectedStrategy == GenerationStrategy.COLD) && !hasFrequencyData) {
             status.setText("Sin histórico para esta estrategia. Actualiza los resultados primero.");
+            status.setTextColor(ERROR);
+            status.setVisibility(View.VISIBLE);
             return;
         }
 
-        int[] frequencies = LotteryStatistics.countFrequencies(draws);
         currentCombinations.clear();
         for (int i = 0; i < selectedBetCount; i++) {
             int[] numbers = CombinationGenerator.generateMainNumbers(
@@ -854,7 +900,20 @@ public final class MainActivity extends FragmentActivity {
                     -1, selectedGame, System.currentTimeMillis(), numbers, complementary, reintegro));
         }
         status.setText("Combinaciones generadas. Guárdalas individualmente si quieres conservarlas.");
+        status.setTextColor(MUTED);
+        status.setVisibility(View.VISIBLE);
         populateCombinations(container);
+    }
+
+    private int[] loadFrequenciesForPeriod(LotteryGame game, int months) {
+        List<Draw> draws = database.getDrawsSince(game, dateMonthsAgo(months));
+        if (draws.isEmpty()) {
+            HistorySourceInfo sourceInfo = database.getHistorySourceInfo(game);
+            if (sourceInfo != null && sourceInfo.recentStatistics != null) {
+                return sourceInfo.recentStatistics.numberFrequencies;
+            }
+        }
+        return LotteryStatistics.countFrequencies(draws);
     }
 
     private void copyCombinations() {
@@ -912,105 +971,217 @@ public final class MainActivity extends FragmentActivity {
     }
 
     private void syncHistory() {
+        if (isSyncing || activityDestroyed) {
+            return;
+        }
+        isSyncing = true;
         syncStatus = "Actualizando sorteos celebrados de Bonoloto y La Primitiva...";
-        showTab(activeTab);
+        if (syncActionButton != null) {
+            syncActionButton.setEnabled(false);
+            syncActionButton.setAlpha(0.6f);
+        }
+        if (syncStatusView != null) {
+            syncStatusView.setText(syncStatus);
+            syncStatusView.setTextColor(MUTED);
+        }
+        final int syncMonths = selectedMonths;
+        final String selectorStart = dateMonthsAgo(syncMonths);
+        final String retentionCutoff = dateMonthsAgo(6);
         executor.execute(() -> {
+            synchronized (dbLock) {
+                if (activityDestroyed) {
+                    return;
+                }
+                syncWorkerActive = true;
+            }
             List<String> results = new ArrayList<>();
             int updatedGames = 0;
             int fallbackGames = 0;
             int failedGames = 0;
-            for (LotteryGame game : LotteryGame.values()) {
-                List<Draw> officialDraws = null;
-                String officialFailure;
-                try {
-                    officialDraws = lotteryApi.fetchHistoricalDraws(game);
-                    if (officialDraws.isEmpty()) {
-                        throw new IOException("SELAE devolvió el histórico vacío");
+            try {
+                for (LotteryGame game : LotteryGame.values()) {
+                    if (activityDestroyed || Thread.currentThread().isInterrupted()) {
+                        return;
                     }
-                    officialFailure = null;
-                } catch (IOException | JSONException exception) {
-                    officialFailure = errorMessage(exception);
-                }
+                    String latestDate;
+                    synchronized (dbLock) {
+                        if (activityDestroyed) {
+                            return;
+                        }
+                        latestDate = database.getLatestDrawDate(game);
+                    }
+                    String effectiveStart = (latestDate != null && latestDate.compareTo(selectorStart) > 0)
+                            ? latestDate
+                            : selectorStart;
+                    String selaeStartDate = effectiveStart.replace("-", "");
 
-                if (officialDraws != null) {
+                    List<Draw> officialDraws = null;
+                    String officialFailure;
                     try {
-                        database.saveDraws(officialDraws);
-                        database.saveHistorySourceInfo(game, new HistorySourceInfo(
-                                "SELAE", officialDraws.size(), null));
-                        results.add(game.displayName + ": " + officialDraws.size() +
-                                " sorteos de SELAE");
+                        officialDraws = lotteryApi.fetchHistoricalDraws(game, selaeStartDate);
+                        if (officialDraws.isEmpty() && latestDate == null) {
+                            throw new IOException("SELAE devolvió el histórico vacío");
+                        }
+                        officialFailure = null;
+                    } catch (IOException | JSONException exception) {
+                        officialFailure = errorMessage(exception);
+                    }
+
+                    if (officialDraws != null) {
+                        List<Draw> filteredOfficial = filterDrawsFrom(officialDraws, retentionCutoff);
+                        try {
+                            int periodCount;
+                            synchronized (dbLock) {
+                                if (activityDestroyed) {
+                                    return;
+                                }
+                                if (!filteredOfficial.isEmpty()) {
+                                    database.saveDraws(filteredOfficial);
+                                }
+                                database.deleteDrawsBefore(game, retentionCutoff);
+                                database.saveHistorySourceInfo(game, new HistorySourceInfo(
+                                        "SELAE", filteredOfficial.size(), null));
+                                periodCount = database.getDrawsSince(game, selectorStart).size();
+                            }
+                            results.add(game.displayName + ": " + filteredOfficial.size() +
+                                    " de SELAE (" + periodCount + " en " + syncMonths + "m)");
+                            updatedGames++;
+                        } catch (SQLiteException exception) {
+                            results.add(game.displayName + ": no se pudieron guardar los datos (" +
+                                    errorMessage(exception) + ")");
+                            failedGames++;
+                        }
+                        continue;
+                    }
+
+                    List<Draw> recentDraws = null;
+                    RecentLotteryStatistics recentStatistics = null;
+                    String drawsFailure = null;
+                    String statisticsFailure = null;
+                    try {
+                        recentDraws = lotteryApi.fetchRecentDraws(game);
+                    } catch (IOException | JSONException exception) {
+                        drawsFailure = errorMessage(exception);
+                    }
+                    try {
+                        recentStatistics = lotteryApi.fetchRecentStatistics(game);
+                    } catch (IOException | JSONException exception) {
+                        statisticsFailure = errorMessage(exception);
+                    }
+                    if (recentDraws == null && recentStatistics == null) {
+                        results.add(game.displayName + ": falló SELAE (" + officialFailure +
+                                ") y el respaldo (" + drawsFailure + "; " + statisticsFailure + ")");
+                        failedGames++;
+                        continue;
+                    }
+
+                    List<Draw> filteredRecent = recentDraws == null
+                            ? new ArrayList<>()
+                            : filterDrawsFrom(recentDraws, retentionCutoff);
+                    List<Draw> gapDraws = new ArrayList<>();
+                    if (!filteredRecent.isEmpty()) {
+                        String earliestRecent = earliestDrawDate(filteredRecent);
+                        if (earliestRecent != null && effectiveStart.compareTo(earliestRecent) < 0) {
+                            gapDraws = filterDrawsFrom(lotteryApi.fetchMissingDraws(
+                                    game, effectiveStart, earliestRecent, syncMonths * 32), retentionCutoff);
+                        }
+                    }
+
+                    int recentDrawCount = filteredRecent.size();
+                    try {
+                        int periodCount;
+                        String updatedLatestDate;
+                        synchronized (dbLock) {
+                            if (activityDestroyed) {
+                                return;
+                            }
+                            if (!filteredRecent.isEmpty()) {
+                                database.saveRecentDraws(filteredRecent);
+                            }
+                            if (!gapDraws.isEmpty()) {
+                                database.saveRecentDraws(gapDraws);
+                            }
+                            database.deleteDrawsBefore(game, retentionCutoff);
+                            database.saveHistorySourceInfo(game, new HistorySourceInfo(
+                                    "Combinación Ganadora", recentDrawCount, recentStatistics));
+                            periodCount = database.getDrawsSince(game, selectorStart).size();
+                            updatedLatestDate = database.getLatestDrawDate(game);
+                        }
+                        String details = updatedLatestDate != null
+                                ? "hasta " + formatDate(updatedLatestDate) + " (" +
+                                        periodCount + " en " + syncMonths + "m)"
+                                : recentDrawCount + " resultados recientes";
+                        results.add(game.displayName + ": " + details);
                         updatedGames++;
+                        fallbackGames++;
                     } catch (SQLiteException exception) {
-                        results.add(game.displayName + ": no se pudieron guardar los datos (" +
+                        results.add(game.displayName + ": no se pudo guardar el respaldo (" +
                                 errorMessage(exception) + ")");
                         failedGames++;
                     }
-                    continue;
                 }
-
-                List<Draw> recentDraws = null;
-                RecentLotteryStatistics recentStatistics = null;
-                String drawsFailure = null;
-                String statisticsFailure = null;
-                try {
-                    recentDraws = lotteryApi.fetchRecentDraws(game);
-                } catch (IOException | JSONException exception) {
-                    drawsFailure = errorMessage(exception);
+                String resultDetails = joinResults(results);
+                String resultStatus;
+                if (failedGames == 0 && fallbackGames == 0) {
+                    resultStatus = "Histórico actualizado desde SELAE. " + resultDetails;
+                } else if (failedGames == 0) {
+                    resultStatus = "Histórico actualizado (respaldo Combinación Ganadora). " +
+                            resultDetails;
+                } else if (updatedGames == 0) {
+                    resultStatus = "No se pudo actualizar el histórico. " + resultDetails;
+                } else {
+                    resultStatus = "Actualización parcial; se conservan los resultados guardados. " +
+                            resultDetails;
                 }
-                try {
-                    recentStatistics = lotteryApi.fetchRecentStatistics(game);
-                } catch (IOException | JSONException exception) {
-                    statisticsFailure = errorMessage(exception);
-                }
-                if (recentDraws == null && recentStatistics == null) {
-                    results.add(game.displayName + ": falló SELAE (" + officialFailure +
-                            ") y el respaldo (" + drawsFailure + "; " + statisticsFailure + ")");
-                    failedGames++;
-                    continue;
-                }
-                int recentDrawCount = recentDraws == null ? 0 : recentDraws.size();
-                try {
-                    if (recentDraws != null) {
-                        database.saveRecentDraws(recentDraws);
+                runOnUiThread(() -> {
+                    if (activityDestroyed || isFinishing()) {
+                        return;
                     }
-                    database.saveHistorySourceInfo(game, new HistorySourceInfo(
-                            "Combinación Ganadora", recentDrawCount, recentStatistics));
-                    String details = recentDrawCount > 0
-                            ? recentDrawCount + " resultados recientes"
-                            : "resultados recientes no disponibles";
-                    details += recentStatistics == null
-                            ? "; estadísticas de 50 sorteos no disponibles"
-                            : "; estadísticas de " + recentStatistics.drawCount + " sorteos";
-                    results.add(game.displayName + ": respaldo de Combinación Ganadora (" +
-                            details + "). SELAE: " + officialFailure);
-                    updatedGames++;
-                    fallbackGames++;
-                } catch (SQLiteException exception) {
-                    results.add(game.displayName + ": no se pudo guardar el respaldo (" +
-                            errorMessage(exception) + ")");
-                    failedGames++;
-                }
-            }
-            String resultDetails = joinResults(results);
-            String resultStatus;
-            if (failedGames == 0 && fallbackGames == 0) {
-                resultStatus = "Histórico actualizado desde SELAE. " + resultDetails;
-            } else if (failedGames == 0) {
-                resultStatus = "SELAE no disponible para uno o más juegos; se usó respaldo reciente. " +
-                        resultDetails;
-            } else if (updatedGames == 0) {
-                resultStatus = "No se pudo actualizar el histórico. " + resultDetails;
-            } else {
-                resultStatus = "Actualización parcial; se conservan los resultados guardados. " +
-                        resultDetails;
-            }
-            runOnUiThread(() -> {
-                if (!isFinishing()) {
+                    isSyncing = false;
                     syncStatus = resultStatus;
-                    showTab(activeTab);
+                    if (syncActionButton != null) {
+                        syncActionButton.setEnabled(true);
+                        syncActionButton.setAlpha(1f);
+                    }
+                    if (syncStatusView != null) {
+                        syncStatusView.setText(syncStatus);
+                        syncStatusView.setTextColor(syncStatusColor());
+                    }
+                    if (activeTab == 2) {
+                        showTab(2);
+                    } else if (activeTab == 0 && generatorCombinationsView != null) {
+                        populateCombinations(generatorCombinationsView);
+                    }
+                });
+            } finally {
+                synchronized (dbLock) {
+                    syncWorkerActive = false;
+                    if (activityDestroyed && database != null) {
+                        database.close();
+                    }
                 }
-            });
+            }
         });
+    }
+
+    private static String earliestDrawDate(List<Draw> draws) {
+        String earliest = null;
+        for (Draw draw : draws) {
+            if (earliest == null || draw.date.compareTo(earliest) < 0) {
+                earliest = draw.date;
+            }
+        }
+        return earliest;
+    }
+
+    private static List<Draw> filterDrawsFrom(List<Draw> draws, String minIsoDate) {
+        List<Draw> filtered = new ArrayList<>();
+        for (Draw draw : draws) {
+            if (draw.date.compareTo(minIsoDate) >= 0) {
+                filtered.add(draw);
+            }
+        }
+        return filtered;
     }
 
     private String joinResults(List<String> results) {
@@ -1026,8 +1197,7 @@ public final class MainActivity extends FragmentActivity {
 
     private int syncStatusColor() {
         return syncStatus.startsWith("No se pudo") ||
-                syncStatus.startsWith("Actualización parcial") ||
-                syncStatus.startsWith("SELAE no disponible") ? ERROR : MUTED;
+                syncStatus.startsWith("Actualización parcial") ? ERROR : MUTED;
     }
 
     private void addGameSelector(LinearLayout page, int tab) {
@@ -1063,8 +1233,7 @@ public final class MainActivity extends FragmentActivity {
     }
 
     private LinearLayout combinationCard(int index, SavedCombination combination, String timestamp) {
-        List<Draw> draws = database.getDrawsSince(selectedGame, dateMonthsAgo(selectedMonths));
-        int[] frequencies = LotteryStatistics.countFrequencies(draws);
+        int[] frequencies = loadFrequenciesForPeriod(selectedGame, selectedMonths);
         return combinationCard(index, combination, timestamp, frequencies);
     }
 

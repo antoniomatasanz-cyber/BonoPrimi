@@ -19,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -31,9 +32,20 @@ public final class LotteryApi {
     private static final Pattern DIGITS = Pattern.compile("\\d+");
 
     public List<Draw> fetchHistoricalDraws(LotteryGame game) throws IOException, JSONException {
+        return fetchHistoricalDraws(game, game.firstDrawDate);
+    }
+
+    public List<Draw> fetchHistoricalDraws(LotteryGame game, String startDateYyyyMmDd)
+            throws IOException, JSONException {
+        String startDate = (startDateYyyyMmDd == null || startDateYyyyMmDd.isEmpty())
+                ? game.firstDrawDate
+                : startDateYyyyMmDd;
         String today = new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date());
+        if (startDate.compareTo(today) > 0) {
+            startDate = today;
+        }
         String address = ENDPOINT + "?game_id=" + game.apiId +
-                "&celebrados=true&fechaInicioInclusiva=" + game.firstDrawDate +
+                "&celebrados=true&fechaInicioInclusiva=" + startDate +
                 "&fechaFinInclusiva=" + today;
         HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
         connection.setRequestMethod("GET");
@@ -85,6 +97,74 @@ public final class LotteryApi {
         return parseRecentDraws(fetchHtml(address), game);
     }
 
+    public Draw fetchDrawByDate(LotteryGame game, String isoDate)
+            throws IOException, JSONException {
+        String address = "https://www.combinacionganadora.com/" +
+                game.webSlug + "/resultados/" + isoDate + "/";
+        List<Draw> parsed = parseRecentDraws(fetchHtml(address), game);
+        for (Draw draw : parsed) {
+            if (isoDate.equals(draw.date)) {
+                return draw;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Fetches missing draws strictly between afterIsoDate and beforeIsoDate to close gaps
+     * larger than the 20-draw recent page when the app hasn't been opened for weeks.
+     */
+    public List<Draw> fetchMissingDraws(
+            LotteryGame game, String afterIsoDate, String beforeIsoDate, int maxRequests) {
+        List<Draw> missing = new ArrayList<>();
+        if (afterIsoDate == null || beforeIsoDate == null ||
+                afterIsoDate.compareTo(beforeIsoDate) >= 0 || maxRequests <= 0) {
+            return missing;
+        }
+        SimpleDateFormat isoFormat = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        isoFormat.setLenient(false);
+        Calendar cursor = Calendar.getInstance(Locale.US);
+        Date start;
+        Date end;
+        try {
+            start = isoFormat.parse(afterIsoDate);
+            end = isoFormat.parse(beforeIsoDate);
+        } catch (ParseException exception) {
+            return missing;
+        }
+        if (start == null || end == null) {
+            return missing;
+        }
+        cursor.setTime(end);
+        cursor.add(Calendar.DAY_OF_MONTH, -1);
+        int requests = 0;
+        while (cursor.getTime().after(start) && requests < maxRequests) {
+            if (isScheduledDrawDay(game, cursor)) {
+                requests++;
+                String isoDate = isoFormat.format(cursor.getTime());
+                try {
+                    Draw draw = fetchDrawByDate(game, isoDate);
+                    if (draw != null) {
+                        missing.add(draw);
+                    }
+                } catch (IOException | JSONException ignored) {
+                }
+            }
+            cursor.add(Calendar.DAY_OF_MONTH, -1);
+        }
+        return missing;
+    }
+
+    static boolean isScheduledDrawDay(LotteryGame game, Calendar day) {
+        if (game == LotteryGame.BONOLOTO) {
+            return true;
+        }
+        int dow = day.get(Calendar.DAY_OF_WEEK);
+        return dow == Calendar.MONDAY ||
+                dow == Calendar.THURSDAY ||
+                dow == Calendar.SATURDAY;
+    }
+
     public RecentLotteryStatistics fetchRecentStatistics(LotteryGame game)
             throws IOException, JSONException {
         String address = "https://www.combinacionganadora.com/" +
@@ -97,61 +177,69 @@ public final class LotteryApi {
         List<Draw> draws = new ArrayList<>();
         String gameClass = Character.toUpperCase(game.webSlug.charAt(0)) +
                 game.webSlug.substring(1);
+        JSONException lastError = null;
         for (Element card : document.select("div[data-gamecontent]")) {
             Element numbersList = card.selectFirst(
                     "ul[data-gametype='" + game.webSlug + "']");
             if (numbersList == null) {
                 continue;
             }
-            Element dateElement = card.selectFirst("span.fd" + gameClass);
-            if (dateElement == null) {
-                throw new JSONException("La fuente alternativa no incluye la fecha del sorteo");
-            }
-            String date = normalizeDate(dateElement.text());
-            Elements mainElements = numbersList.select("li:not([data-extra])");
-            Elements extraElements = numbersList.select("li[data-extra]");
-            if (mainElements.size() != 6 || extraElements.size() != 2) {
-                throw new JSONException("La combinación recibida para " + date +
-                        " no tiene seis números, complementario y reintegro");
-            }
+            try {
+                Element dateElement = card.selectFirst("span.fd" + gameClass);
+                if (dateElement == null) {
+                    throw new JSONException("La fuente alternativa no incluye la fecha del sorteo");
+                }
+                String date = normalizeDate(dateElement.text());
+                Elements mainElements = numbersList.select("li:not([data-extra])");
+                Elements extraElements = numbersList.select("li[data-extra]");
+                if (mainElements.size() != 6 || extraElements.size() != 2) {
+                    throw new JSONException("La combinación recibida para " + date +
+                            " no tiene seis números, complementario y reintegro");
+                }
 
-            int[] numbers = new int[6];
-            for (int i = 0; i < numbers.length; i++) {
-                numbers[i] = parseFirstNumber(mainElements.get(i).text(), date);
-                if (numbers[i] < 1 || numbers[i] > 49) {
-                    throw new JSONException("Número fuera de rango en el sorteo " + date);
+                int[] numbers = new int[6];
+                for (int i = 0; i < numbers.length; i++) {
+                    numbers[i] = parseFirstNumber(mainElements.get(i).text(), date);
+                    if (numbers[i] < 1 || numbers[i] > 49) {
+                        throw new JSONException("Número fuera de rango en el sorteo " + date);
+                    }
                 }
-            }
-            java.util.Arrays.sort(numbers);
-            for (int i = 1; i < numbers.length; i++) {
-                if (numbers[i] == numbers[i - 1]) {
-                    throw new JSONException("Número repetido en el sorteo " + date);
+                java.util.Arrays.sort(numbers);
+                for (int i = 1; i < numbers.length; i++) {
+                    if (numbers[i] == numbers[i - 1]) {
+                        throw new JSONException("Número repetido en el sorteo " + date);
+                    }
                 }
-            }
 
-            int complementary = -1;
-            int reintegro = -1;
-            for (Element extra : extraElements) {
-                Element label = extra.selectFirst("span[title]");
-                if (label == null) {
-                    throw new JSONException("La fuente alternativa no identifica los números extra");
+                int complementary = -1;
+                int reintegro = -1;
+                for (Element extra : extraElements) {
+                    Element label = extra.selectFirst("span[title]");
+                    if (label == null) {
+                        throw new JSONException("La fuente alternativa no identifica los números extra");
+                    }
+                    int value = parseFirstNumber(extra.text(), date);
+                    String title = label.attr("title");
+                    if ("Complementario".equals(title)) {
+                        complementary = value;
+                    } else if ("Reintegro".equals(title)) {
+                        reintegro = value;
+                    }
                 }
-                int value = parseFirstNumber(extra.text(), date);
-                String title = label.attr("title");
-                if ("Complementario".equals(title)) {
-                    complementary = value;
-                } else if ("Reintegro".equals(title)) {
-                    reintegro = value;
+                if (complementary < 1 || complementary > 49 ||
+                        java.util.Arrays.binarySearch(numbers, complementary) >= 0 ||
+                        reintegro < 0 || reintegro > 9) {
+                    throw new JSONException("Complementario o reintegro no válido en el sorteo " + date);
                 }
+                draws.add(new Draw(game, date, numbers, complementary, reintegro));
+            } catch (JSONException exception) {
+                lastError = exception;
             }
-            if (complementary < 1 || complementary > 49 ||
-                    java.util.Arrays.binarySearch(numbers, complementary) >= 0 ||
-                    reintegro < 0 || reintegro > 9) {
-                throw new JSONException("Complementario o reintegro no válido en el sorteo " + date);
-            }
-            draws.add(new Draw(game, date, numbers, complementary, reintegro));
         }
         if (draws.isEmpty()) {
+            if (lastError != null) {
+                throw lastError;
+            }
             throw new JSONException("La fuente alternativa no contiene resultados reconocibles");
         }
         return draws;
@@ -210,7 +298,7 @@ public final class LotteryApi {
     private static Draw parseDraw(JSONObject record, LotteryGame game) throws JSONException {
         String rawDate = firstString(record, "fecha_sorteo", "fecha");
         String date = normalizeDate(rawDate);
-        String combination = record.optString("combinacion", "");
+        String combination = record.isNull("combinacion") ? "" : record.optString("combinacion", "");
         Matcher matcher = DIGITS.matcher(combination);
         List<Integer> values = new ArrayList<>();
         while (matcher.find()) {
@@ -228,17 +316,17 @@ public final class LotteryApi {
 
         int complementary = values.size() > 6
                 ? values.get(6)
-                : extraNumber(record, "complementario", "complementario");
+                : extraNumber(record, "complementario", "complementario", true);
         int reintegro = values.size() > 7
                 ? values.get(7)
-                : extraNumber(record, "reintegro", "reintegro");
+                : extraNumber(record, "reintegro", "reintegro", false);
         return new Draw(game, date, numbers, complementary, reintegro);
     }
 
     private static String firstString(JSONObject object, String first, String second) throws JSONException {
-        String value = object.optString(first, "");
+        String value = object.isNull(first) ? "" : object.optString(first, "");
         if (value.isEmpty()) {
-            value = object.optString(second, "");
+            value = object.isNull(second) ? "" : object.optString(second, "");
         }
         if (value.isEmpty()) {
             throw new JSONException("El resultado no incluye una fecha");
@@ -246,13 +334,17 @@ public final class LotteryApi {
         return value;
     }
 
-    private static int extraNumber(JSONObject object, String field, String label) throws JSONException {
-        String value = object.optString(field, "");
+    private static int extraNumber(
+            JSONObject object, String field, String label, boolean required) throws JSONException {
+        String value = object.isNull(field) ? "" : object.optString(field, "");
         Matcher matcher = DIGITS.matcher(value);
         if (matcher.find()) {
             return Integer.parseInt(matcher.group());
         }
         if (value.isEmpty()) {
+            if (!required) {
+                return -1;
+            }
             throw new JSONException("El resultado no incluye " + label);
         }
         throw new JSONException("El valor de " + label + " no es válido");

@@ -6,15 +6,22 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
 public final class DatabaseHelper extends SQLiteOpenHelper {
     private static final String DATABASE_NAME = "bonoprimi.db";
-    private static final int DATABASE_VERSION = 3;
+    private static final int DATABASE_VERSION = 4;
+    private static final String SEED_ASSET = "seed_draws.csv";
+    private final Context appContext;
 
     public DatabaseHelper(Context context) {
         super(context, DATABASE_NAME, null, DATABASE_VERSION);
+        this.appContext = context.getApplicationContext();
     }
 
     @Override
@@ -34,6 +41,7 @@ public final class DatabaseHelper extends SQLiteOpenHelper {
                 "complementary INTEGER NOT NULL DEFAULT -1, " +
                 "reintegro INTEGER NOT NULL)");
         createHistorySourceTable(db);
+        seedDrawsFromAssets(db);
     }
 
     @Override
@@ -43,6 +51,9 @@ public final class DatabaseHelper extends SQLiteOpenHelper {
         }
         if (oldVersion < 3) {
             createHistorySourceTable(db);
+        }
+        if (oldVersion < 4) {
+            seedDrawsFromAssets(db);
         }
     }
 
@@ -73,6 +84,45 @@ public final class DatabaseHelper extends SQLiteOpenHelper {
         } finally {
             db.endTransaction();
         }
+    }
+
+    public String getLatestDrawDate(LotteryGame game) {
+        try (Cursor cursor = getReadableDatabase().query(
+                "draws",
+                new String[]{"MAX(draw_date)"},
+                "game = ?",
+                new String[]{game.name()},
+                null,
+                null,
+                null)) {
+            if (cursor.moveToFirst() && !cursor.isNull(0)) {
+                return cursor.getString(0);
+            }
+            return null;
+        }
+    }
+
+    public int getDrawCount(LotteryGame game) {
+        try (Cursor cursor = getReadableDatabase().query(
+                "draws",
+                new String[]{"COUNT(*)"},
+                "game = ?",
+                new String[]{game.name()},
+                null,
+                null,
+                null)) {
+            return cursor.moveToFirst() ? cursor.getInt(0) : 0;
+        }
+    }
+
+    public int deleteDrawsBefore(LotteryGame game, String cutoffDate) {
+        if (cutoffDate == null || cutoffDate.isEmpty()) {
+            return 0;
+        }
+        return getWritableDatabase().delete(
+                "draws",
+                "game = ? AND draw_date < ?",
+                new String[]{game.name(), cutoffDate});
     }
 
     public List<Draw> getDraws(LotteryGame game, int limit) {
@@ -225,11 +275,64 @@ public final class DatabaseHelper extends SQLiteOpenHelper {
                 "number_frequencies TEXT NOT NULL)");
     }
 
+    private void seedDrawsFromAssets(SQLiteDatabase db) {
+        if (appContext == null) {
+            return;
+        }
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                appContext.getAssets().open(SEED_ASSET), StandardCharsets.UTF_8))) {
+            db.beginTransaction();
+            try {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    Draw draw = parseSeedLine(line);
+                    if (draw == null) {
+                        continue;
+                    }
+                    ContentValues values = new ContentValues();
+                    values.put("game", draw.game.name());
+                    values.put("draw_date", draw.date);
+                    values.put("numbers", encode(draw.numbers));
+                    values.put("complementary", draw.complementary);
+                    values.put("reintegro", draw.reintegro);
+                    db.insertWithOnConflict("draws", null, values, SQLiteDatabase.CONFLICT_IGNORE);
+                }
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
+        } catch (IOException ignored) {
+        }
+    }
+
+    static Draw parseSeedLine(String line) {
+        if (line == null) {
+            return null;
+        }
+        String trimmed = line.trim();
+        if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+            return null;
+        }
+        String[] parts = trimmed.split(";");
+        if (parts.length != 5) {
+            return null;
+        }
+        LotteryGame game = LotteryGame.valueOf(parts[0].trim());
+        String date = parts[1].trim();
+        int[] numbers = decode(parts[2].trim());
+        int complementary = Integer.parseInt(parts[3].trim());
+        int reintegro = Integer.parseInt(parts[4].trim());
+        return new Draw(game, date, numbers, complementary, reintegro);
+    }
+
     private static int[] decode(String value) {
+        if (value == null || value.trim().isEmpty()) {
+            return new int[0];
+        }
         String[] parts = value.split(",");
         int[] numbers = new int[parts.length];
         for (int i = 0; i < parts.length; i++) {
-            numbers[i] = Integer.parseInt(parts[i]);
+            numbers[i] = Integer.parseInt(parts[i].trim());
         }
         return numbers;
     }

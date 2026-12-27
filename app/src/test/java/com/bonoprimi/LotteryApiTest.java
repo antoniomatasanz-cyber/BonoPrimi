@@ -62,6 +62,64 @@ public class LotteryApiTest {
                 statisticsTables(frequencies), LotteryGame.BONOLOTO);
     }
 
+    @Test
+    public void skipsMalformedDrawCardWhenValidCardExists() throws Exception {
+        String html = "<div data-gamecontent><span class='fdPrimitiva'>Jueves, 03 diciembre 2026</span>" +
+                "<ul data-gametype='primitiva'><li>1</li><li>2</li></ul></div>" +
+                drawCard("primitiva", "Primitiva", "Sábado, 05 diciembre 2026",
+                        new int[]{10, 19, 20, 23, 34, 42}, 2, 5);
+
+        List<Draw> draws = LotteryApi.parseRecentDraws(html, LotteryGame.PRIMITIVA);
+
+        assertEquals(1, draws.size());
+        assertEquals("2026-12-05", draws.get(0).date);
+        assertEquals(2, draws.get(0).complementary);
+        assertEquals(5, draws.get(0).reintegro);
+    }
+
+    @Test
+    public void identifiesScheduledDrawDaysPerGame() {
+        java.util.Calendar tuesday = java.util.Calendar.getInstance(java.util.Locale.US);
+        tuesday.set(2026, java.util.Calendar.DECEMBER, 22); // Tuesday
+        java.util.Calendar thursday = java.util.Calendar.getInstance(java.util.Locale.US);
+        thursday.set(2026, java.util.Calendar.DECEMBER, 24); // Thursday
+
+        org.junit.Assert.assertTrue(LotteryApi.isScheduledDrawDay(LotteryGame.BONOLOTO, tuesday));
+        org.junit.Assert.assertFalse(LotteryApi.isScheduledDrawDay(LotteryGame.PRIMITIVA, tuesday));
+        org.junit.Assert.assertTrue(LotteryApi.isScheduledDrawDay(LotteryGame.PRIMITIVA, thursday));
+    }
+
+    @Test
+    public void parsesSeedLineAndValidatesBundledSeedAsset() throws Exception {
+        Draw parsed = DatabaseHelper.parseSeedLine("PRIMITIVA;2026-12-03;7,20,28,32,41,42;22;1");
+        assertEquals(LotteryGame.PRIMITIVA, parsed.game);
+        assertEquals("2026-12-03", parsed.date);
+        assertArrayEquals(new int[]{7, 20, 28, 32, 41, 42}, parsed.numbers);
+        assertEquals(22, parsed.complementary);
+        assertEquals(1, parsed.reintegro);
+        org.junit.Assert.assertNull(DatabaseHelper.parseSeedLine("# comment"));
+        org.junit.Assert.assertNull(DatabaseHelper.parseSeedLine("   "));
+
+        java.io.File seedFile = new java.io.File("src/main/assets/seed_draws.csv");
+        if (!seedFile.exists()) {
+            seedFile = new java.io.File("app/src/main/assets/seed_draws.csv");
+        }
+        org.junit.Assert.assertTrue(seedFile.exists());
+        int count = 0;
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(
+                new java.io.FileInputStream(seedFile), java.nio.charset.StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                Draw draw = DatabaseHelper.parseSeedLine(line);
+                if (draw != null) {
+                    assertEquals(6, draw.numbers.length);
+                    count++;
+                }
+            }
+        }
+        assertEquals(515, count);
+    }
+
     private static String drawCard(
             String slug, String className, String date, int[] numbers,
             int complementary, int reintegro) {
