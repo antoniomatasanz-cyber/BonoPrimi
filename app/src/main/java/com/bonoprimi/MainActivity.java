@@ -30,9 +30,12 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.animation.DecelerateInterpolator;
+import android.widget.AbsListView;
+import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -67,9 +70,14 @@ public final class MainActivity extends FragmentActivity {
     private final Random random = new SecureRandom();
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Object dbLock = new Object();
+    private final SimpleDateFormat isoDateFormat = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+    private final SimpleDateFormat displayDateFormat =
+            new SimpleDateFormat("dd/MM/yyyy", Locale.getDefault());
     private final List<Button> tabButtons = new ArrayList<>();
     private final List<View> tabIndicators = new ArrayList<>();
     private final int[] tabScrollPositions = new int[5];
+    private int historyScrollIndex;
+    private int historyScrollTop;
     private final List<SavedCombination> currentCombinations = new ArrayList<>();
     private final List<Integer> ticketNumbers = new ArrayList<>();
     private int focusedTicketNumber;
@@ -90,6 +98,14 @@ public final class MainActivity extends FragmentActivity {
     private TextView syncStatusView;
     private Button syncActionButton;
     private LinearLayout generatorCombinationsView;
+    private ListView historyListView;
+    private HistoryDrawAdapter historyAdapter;
+    private LinearLayout historyGameRow;
+    private LinearLayout historyPeriodRow;
+    private TextView historyTitleView;
+    private TextView historySourceNoteView;
+    private TextView historySummaryView;
+    private TextView historyEmptyView;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -375,6 +391,11 @@ public final class MainActivity extends FragmentActivity {
             View currentPage = content.getChildAt(0);
             if (currentPage instanceof ScrollView && activeTab >= 0 && activeTab < tabScrollPositions.length) {
                 tabScrollPositions[activeTab] = currentPage.getScrollY();
+            } else if (currentPage instanceof ListView && activeTab == 2) {
+                ListView listView = (ListView) currentPage;
+                historyScrollIndex = listView.getFirstVisiblePosition();
+                View firstChild = listView.getChildAt(0);
+                historyScrollTop = firstChild == null ? 0 : firstChild.getTop() - listView.getPaddingTop();
             }
         }
         boolean tabChanged = tab != activeTab || content == null || content.getChildCount() == 0;
@@ -392,6 +413,14 @@ public final class MainActivity extends FragmentActivity {
         syncStatusView = null;
         syncActionButton = null;
         generatorCombinationsView = null;
+        historyListView = null;
+        historyAdapter = null;
+        historyGameRow = null;
+        historyPeriodRow = null;
+        historyTitleView = null;
+        historySourceNoteView = null;
+        historySummaryView = null;
+        historyEmptyView = null;
         content.removeAllViews();
         if (tab == 0) {
             content.addView(renderGenerator());
@@ -407,19 +436,23 @@ public final class MainActivity extends FragmentActivity {
         if (tabChanged && content.getChildCount() > 0) {
             enterAnimation(content.getChildAt(0));
         }
-        final int restoreY = tabScrollPositions[tab];
-        if (restoreY > 0 && content.getChildAt(0) instanceof ScrollView) {
-            final ScrollView scrollView = (ScrollView) content.getChildAt(0);
-            scrollView.getViewTreeObserver().addOnGlobalLayoutListener(
-                    new ViewTreeObserver.OnGlobalLayoutListener() {
-                        @Override
-                        public void onGlobalLayout() {
-                            scrollView.getViewTreeObserver().removeOnGlobalLayoutListener(this);
-                            if (scrollView.getScrollY() != restoreY) {
-                                scrollView.scrollTo(0, restoreY);
+        if (tab == 2 && historyListView != null && (historyScrollIndex > 0 || historyScrollTop != 0)) {
+            historyListView.setSelectionFromTop(historyScrollIndex, historyScrollTop);
+        } else {
+            final int restoreY = tabScrollPositions[tab];
+            if (restoreY > 0 && content.getChildAt(0) instanceof ScrollView) {
+                final ScrollView scrollView = (ScrollView) content.getChildAt(0);
+                scrollView.getViewTreeObserver().addOnGlobalLayoutListener(
+                        new ViewTreeObserver.OnGlobalLayoutListener() {
+                            @Override
+                            public void onGlobalLayout() {
+                                scrollView.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                                if (scrollView.getScrollY() != restoreY) {
+                                    scrollView.scrollTo(0, restoreY);
+                                }
                             }
-                        }
-                    });
+                        });
+            }
         }
     }
 
@@ -652,67 +685,144 @@ public final class MainActivity extends FragmentActivity {
     }
 
     private View renderHistory() {
-        LinearLayout page = page();
-        addGameSelector(page, 2);
-        page.addView(sectionLabel("Periodo:"));
-        page.addView(choiceRow(
+        ListView listView = new ListView(this);
+        listView.setDivider(null);
+        listView.setDividerHeight(0);
+        listView.setSelector(android.R.color.transparent);
+        listView.setCacheColorHint(Color.TRANSPARENT);
+        listView.setClipToPadding(false);
+        listView.setPadding(dp(10), dp(6), dp(10), dp(14));
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setLayoutParams(new AbsListView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        header.addView(sectionLabel("Juego"));
+        historyGameRow = choiceRow(
+                new String[]{"La Primitiva", "Bonoloto"},
+                selectedGame == LotteryGame.PRIMITIVA ? 0 : 1,
+                index -> {
+                    LotteryGame game = index == 0
+                            ? LotteryGame.PRIMITIVA
+                            : LotteryGame.BONOLOTO;
+                    if (selectedGame != game) {
+                        selectedGame = game;
+                        currentCombinations.clear();
+                        updateChoiceRowSelection(
+                                historyGameRow,
+                                selectedGame == LotteryGame.PRIMITIVA ? 0 : 1);
+                        historyScrollIndex = 0;
+                        historyScrollTop = 0;
+                        refreshHistoryData();
+                    }
+                });
+        header.addView(historyGameRow);
+
+        header.addView(sectionLabel("Periodo:"));
+        historyPeriodRow = choiceRow(
                 new String[]{"3 Meses", "6 Meses"},
                 selectedMonths == 3 ? 0 : 1,
                 index -> {
-                    selectedMonths = index == 0 ? 3 : 6;
-                    showTab(2);
-                }));
-        page.addView(sectionLabel("Histórico de " + selectedGame.displayName),
-                topMargin(matchWrap(), 10));
+                    int months = index == 0 ? 3 : 6;
+                    if (selectedMonths != months) {
+                        selectedMonths = months;
+                        updateChoiceRowSelection(
+                                historyPeriodRow,
+                                selectedMonths == 3 ? 0 : 1);
+                        historyScrollIndex = 0;
+                        historyScrollTop = 0;
+                        refreshHistoryData();
+                    }
+                });
+        header.addView(historyPeriodRow);
+
+        historyTitleView = sectionLabel("Histórico de " + selectedGame.displayName);
+        header.addView(historyTitleView, topMargin(matchWrap(), 10));
+
         Button updateHistory = button("Actualizar histórico", true);
         updateHistory.setEnabled(!isSyncing);
         updateHistory.setAlpha(isSyncing ? 0.6f : 1f);
         syncActionButton = updateHistory;
-        page.addView(updateHistory, topMargin(matchWrap(), 8));
+        header.addView(updateHistory, topMargin(matchWrap(), 8));
         TextView status = text(syncStatus, 12, syncStatusColor(), false);
         syncStatusView = status;
-        page.addView(status, topMargin(matchWrap(), 4));
+        header.addView(status, topMargin(matchWrap(), 4));
+
         TextView officialLink = text("Loterías y Apuestas del Estado ↗", 13, GREEN, true);
         officialLink.setPaintFlags(officialLink.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
         officialLink.setClickable(true);
         officialLink.setOnClickListener(view -> startActivity(new Intent(
                 Intent.ACTION_VIEW,
                 Uri.parse("https://www.loteriasyapuestas.es/"))));
-        page.addView(officialLink, topMargin(matchWrap(), 6));
-        String periodStart = dateMonthsAgo(selectedMonths);
-        List<Draw> draws = database.getDrawsSince(selectedGame, periodStart);
-        addHistorySourceNote(page, draws.size());
+        header.addView(officialLink, topMargin(matchWrap(), 6));
+
+        historySourceNoteView = text("", 11, MUTED, false);
+        header.addView(historySourceNoteView, topMargin(matchWrap(), 4));
+
+        historySummaryView = text("", 12, MUTED, false);
+        header.addView(historySummaryView, topMargin(matchWrap(), 8));
+
+        historyEmptyView = (TextView) emptyState(
+                "Todavía no hay resultados guardados para este periodo. Actualiza el histórico para descargarlos.");
+        header.addView(historyEmptyView);
+
         updateHistory.setOnClickListener(view -> syncHistory());
 
-        if (draws.isEmpty()) {
-            page.addView(emptyState(
-                    "Todavía no hay resultados guardados para este periodo. Actualiza el histórico para descargarlos."));
-        } else {
-            int[] frequencies = LotteryStatistics.countFrequencies(draws);
-            page.addView(text(
-                    "Mostrando " + draws.size() + " sorteos de los últimos " +
-                            selectedMonths + " meses (" + selectedGame.displayName + ").",
-                    12, MUTED, false),
-                    topMargin(matchWrap(), 8));
-            for (Draw draw : draws) {
-                page.addView(drawCard(draw, frequencies));
-            }
-        }
-        return scroll(page);
+        listView.addHeaderView(header, null, false);
+        historyAdapter = new HistoryDrawAdapter();
+        listView.setAdapter(historyAdapter);
+        historyListView = listView;
+
+        refreshHistoryData();
+        return listView;
     }
 
-    private void addHistorySourceNote(LinearLayout page, int periodCount) {
-        HistorySourceInfo sourceInfo = database.getHistorySourceInfo(selectedGame);
-        if (sourceInfo == null) {
-            if (periodCount > 0) {
-                page.addView(text(
-                        "Base local precargada con " + periodCount + " sorteos en este periodo.",
-                        11, MUTED, false), topMargin(matchWrap(), 4));
-            }
+    private void refreshHistoryData() {
+        if (historyAdapter == null) {
             return;
         }
-        String message;
-        if ("Combinación Ganadora".equals(sourceInfo.source)) {
+        String periodStart = dateMonthsAgo(selectedMonths);
+        List<Draw> draws = database.getDrawsSince(selectedGame, periodStart);
+        if (historyTitleView != null) {
+            historyTitleView.setText("Histórico de " + selectedGame.displayName);
+        }
+        updateHistorySourceNoteView(draws.size());
+        if (draws.isEmpty()) {
+            if (historySummaryView != null) {
+                historySummaryView.setVisibility(View.GONE);
+            }
+            if (historyEmptyView != null) {
+                historyEmptyView.setVisibility(View.VISIBLE);
+            }
+            historyAdapter.update(draws, null, null);
+        } else {
+            if (historyEmptyView != null) {
+                historyEmptyView.setVisibility(View.GONE);
+            }
+            int[] frequencies = LotteryStatistics.countFrequencies(draws);
+            int[] numberColors = buildFrequencyColors(frequencies);
+            if (historySummaryView != null) {
+                historySummaryView.setText(
+                        "Mostrando " + draws.size() + " sorteos de los últimos " +
+                                selectedMonths + " meses (" + selectedGame.displayName + ").");
+                historySummaryView.setVisibility(View.VISIBLE);
+            }
+            historyAdapter.update(draws, frequencies, numberColors);
+        }
+    }
+
+    private void updateHistorySourceNoteView(int periodCount) {
+        if (historySourceNoteView == null) {
+            return;
+        }
+        HistorySourceInfo sourceInfo = database.getHistorySourceInfo(selectedGame);
+        String message = null;
+        if (sourceInfo == null) {
+            if (periodCount > 0) {
+                message = "Base local precargada con " + periodCount + " sorteos en este periodo.";
+            }
+        } else if ("Combinación Ganadora".equals(sourceInfo.source)) {
             message = "Respaldo: Combinación Ganadora (" + sourceInfo.recentDrawCount +
                     " recientes; " + periodCount + " en este periodo).";
             if (sourceInfo.recentStatistics != null) {
@@ -723,7 +833,12 @@ public final class MainActivity extends FragmentActivity {
             message = "Última fuente: SELAE (" + sourceInfo.recentDrawCount +
                     " sorteos recibidos; " + periodCount + " en este periodo).";
         }
-        page.addView(text(message, 11, MUTED, false), topMargin(matchWrap(), 4));
+        if (message == null) {
+            historySourceNoteView.setVisibility(View.GONE);
+        } else {
+            historySourceNoteView.setText(message);
+            historySourceNoteView.setVisibility(View.VISIBLE);
+        }
     }
 
     private View renderSaved() {
@@ -1148,7 +1263,7 @@ public final class MainActivity extends FragmentActivity {
                         syncStatusView.setTextColor(syncStatusColor());
                     }
                     if (activeTab == 2) {
-                        showTab(2);
+                        refreshHistoryData();
                     } else if (activeTab == 0 && generatorCombinationsView != null) {
                         populateCombinations(generatorCombinationsView);
                     }
@@ -1232,6 +1347,24 @@ public final class MainActivity extends FragmentActivity {
         return row;
     }
 
+    private void updateChoiceRowSelection(LinearLayout row, int selected) {
+        if (row == null) {
+            return;
+        }
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View child = row.getChildAt(i);
+            if (child instanceof Button) {
+                boolean active = i == selected;
+                Button choice = (Button) child;
+                choice.setTextColor(active ? BACKGROUND : TEXT);
+                choice.setBackground(rippled(rounded(
+                        active ? GREEN : PANEL,
+                        active ? GREEN : PANEL,
+                        dp(9))));
+            }
+        }
+    }
+
     private LinearLayout combinationCard(int index, SavedCombination combination, String timestamp) {
         int[] frequencies = loadFrequenciesForPeriod(selectedGame, selectedMonths);
         return combinationCard(index, combination, timestamp, frequencies);
@@ -1280,26 +1413,159 @@ public final class MainActivity extends FragmentActivity {
         return category == LotteryStatistics.FrequencyCategory.NO_DATA ? MUTED : MAIN_BALL;
     }
 
-    private View drawCard(Draw draw, int[] frequencies) {
-        LinearLayout card = panel();
-        card.addView(text(formatDate(draw.date), 12, TEXT, true));
-        LinearLayout balls = new LinearLayout(this);
-        balls.setGravity(Gravity.CENTER_VERTICAL);
-        for (int number : draw.numbers) {
-            int color = frequencies == null
-                    ? MAIN_BALL
-                    : frequencyColor(LotteryStatistics.classifyNumber(number, frequencies));
-            int freq = frequencies == null || number >= frequencies.length ? 0 : frequencies[number];
-            balls.addView(frequencyNumberItem(number, color, freq));
+    private int[] buildFrequencyColors(int[] frequencies) {
+        int[] colors = new int[50];
+        if (frequencies == null) {
+            Arrays.fill(colors, MAIN_BALL);
+            return colors;
         }
-        if (draw.complementary >= 0) {
-            balls.addView(numberBubble("C" + draw.complementary, BLUE_BALL));
+        for (int number = 1; number <= 49; number++) {
+            colors[number] = frequencyColor(
+                    LotteryStatistics.classifyNumber(number, frequencies));
         }
-        if (draw.reintegro >= 0) {
-            balls.addView(numberBubble("R" + draw.reintegro, ORANGE_BALL));
+        return colors;
+    }
+
+    private final class HistoryDrawAdapter extends BaseAdapter {
+        private List<Draw> items = new ArrayList<>();
+        private int[] frequencies;
+        private int[] numberColors;
+
+        void update(List<Draw> draws, int[] frequencies, int[] numberColors) {
+            this.items = draws == null ? new ArrayList<>() : draws;
+            this.frequencies = frequencies;
+            this.numberColors = numberColors;
+            notifyDataSetChanged();
         }
-        card.addView(balls, topMargin(matchWrap(), 8));
-        return topMargin(card, 8);
+
+        @Override
+        public int getCount() {
+            return items.size();
+        }
+
+        @Override
+        public Draw getItem(int position) {
+            return items.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            DrawViewHolder holder;
+            if (convertView == null) {
+                holder = createDrawViewHolder();
+                convertView = holder.root;
+                convertView.setTag(holder);
+            } else {
+                holder = (DrawViewHolder) convertView.getTag();
+            }
+            bindDrawViewHolder(holder, items.get(position));
+            return convertView;
+        }
+
+        private DrawViewHolder createDrawViewHolder() {
+            FrameLayout wrapper = new FrameLayout(MainActivity.this);
+            wrapper.setPadding(0, dp(8), 0, 0);
+            wrapper.setLayoutParams(new AbsListView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            LinearLayout card = panel();
+            TextView dateView = text("", 12, TEXT, true);
+            card.addView(dateView);
+
+            LinearLayout balls = new LinearLayout(MainActivity.this);
+            balls.setGravity(Gravity.CENTER_VERTICAL);
+            TextView[] bubbles = new TextView[6];
+            TextView[] freqViews = new TextView[6];
+            for (int i = 0; i < 6; i++) {
+                LinearLayout item = new LinearLayout(MainActivity.this);
+                item.setOrientation(LinearLayout.VERTICAL);
+                item.setGravity(Gravity.CENTER);
+
+                TextView bubble = text("", 10, Color.WHITE, true);
+                bubble.setGravity(Gravity.CENTER);
+                bubble.setBackground(rounded(MAIN_BALL, MAIN_BALL, dp(24)));
+                bubble.setLayoutParams(new LinearLayout.LayoutParams(dp(31), dp(31)));
+                item.addView(bubble);
+
+                TextView freqView = text("", 9, MUTED, false);
+                freqView.setGravity(Gravity.CENTER);
+                item.addView(freqView, topMargin(wrapWrap(), 1));
+
+                LinearLayout.LayoutParams itemParams = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                itemParams.setMargins(dp(2), 0, dp(2), 0);
+                balls.addView(item, itemParams);
+                bubbles[i] = bubble;
+                freqViews[i] = freqView;
+            }
+
+            TextView complementaryBubble = numberBubble("", BLUE_BALL);
+            balls.addView(complementaryBubble);
+            TextView reintegroBubble = numberBubble("", ORANGE_BALL);
+            balls.addView(reintegroBubble);
+
+            card.addView(balls, topMargin(matchWrap(), 8));
+            wrapper.addView(card, matchWrap());
+            return new DrawViewHolder(wrapper, dateView, bubbles, freqViews,
+                    complementaryBubble, reintegroBubble);
+        }
+
+        private void bindDrawViewHolder(DrawViewHolder holder, Draw draw) {
+            holder.dateView.setText(formatDate(draw.date));
+            for (int i = 0; i < 6; i++) {
+                int number = i < draw.numbers.length ? draw.numbers[i] : 0;
+                int color = (numberColors == null || number <= 0 || number >= numberColors.length)
+                        ? MAIN_BALL
+                        : numberColors[number];
+                int freq = (frequencies == null || number < 0 || number >= frequencies.length)
+                        ? 0
+                        : frequencies[number];
+                holder.bubbles[i].setText(String.format(Locale.US, "%02d", number));
+                ((GradientDrawable) holder.bubbles[i].getBackground()).setColor(color);
+                holder.freqViews[i].setText(freq + "x");
+            }
+            if (draw.complementary >= 0) {
+                holder.complementaryBubble.setText("C" + draw.complementary);
+                holder.complementaryBubble.setVisibility(View.VISIBLE);
+            } else {
+                holder.complementaryBubble.setVisibility(View.GONE);
+            }
+            if (draw.reintegro >= 0) {
+                holder.reintegroBubble.setText("R" + draw.reintegro);
+                holder.reintegroBubble.setVisibility(View.VISIBLE);
+            } else {
+                holder.reintegroBubble.setVisibility(View.GONE);
+            }
+        }
+    }
+
+    private static final class DrawViewHolder {
+        final View root;
+        final TextView dateView;
+        final TextView[] bubbles;
+        final TextView[] freqViews;
+        final TextView complementaryBubble;
+        final TextView reintegroBubble;
+
+        DrawViewHolder(
+                View root,
+                TextView dateView,
+                TextView[] bubbles,
+                TextView[] freqViews,
+                TextView complementaryBubble,
+                TextView reintegroBubble) {
+            this.root = root;
+            this.dateView = dateView;
+            this.bubbles = bubbles;
+            this.freqViews = freqViews;
+            this.complementaryBubble = complementaryBubble;
+            this.reintegroBubble = reintegroBubble;
+        }
     }
 
     private View frequencyNumberItem(int number, int color, int frequency) {
@@ -1447,14 +1713,23 @@ public final class MainActivity extends FragmentActivity {
     private String dateMonthsAgo(int months) {
         Calendar calendar = Calendar.getInstance();
         calendar.add(Calendar.MONTH, -months);
-        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(calendar.getTime());
+        synchronized (isoDateFormat) {
+            return isoDateFormat.format(calendar.getTime());
+        }
     }
 
     private String formatDate(String date) {
         try {
-            Date parsed = new SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(date);
-            return parsed == null ? date
-                    : new SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(parsed);
+            Date parsed;
+            synchronized (isoDateFormat) {
+                parsed = isoDateFormat.parse(date);
+            }
+            if (parsed == null) {
+                return date;
+            }
+            synchronized (displayDateFormat) {
+                return displayDateFormat.format(parsed);
+            }
         } catch (java.text.ParseException exception) {
             return date;
         }
